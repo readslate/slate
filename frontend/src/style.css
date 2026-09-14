@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:is(.dark *));
+
+/* Fonts */
+
 /**
  * Source Serif 4
  **/
@@ -38,9 +42,26 @@
   src: url("./assets/fonts/source-serif-4-v14-latin-700italic.woff2")
     format("woff2");
 }
+/* source-serif-4-600 - latin */
+@font-face {
+  font-display: swap;
+  font-family: "Source Serif 4";
+  font-style: normal;
+  font-weight: 600;
+  src: url("./assets/fonts/source-serif-4-v14-latin-600.woff2") format("woff2");
+}
+/* source-serif-4-600italic - latin */
+@font-face {
+  font-display: swap;
+  font-family: "Source Serif 4";
+  font-style: italic;
+  font-weight: 600;
+  src: url("./assets/fonts/source-serif-4-v14-latin-600italic.woff2")
+    format("woff2");
+}
 
 /**
- * Source Serif 4
+ * Inter
  **/
 /* inter-regular - latin */
 @font-face {
@@ -83,13 +104,69 @@
   src: url("./assets/fonts/inter-v20-latin-600italic.woff2") format("woff2"); /* Chrome 36+, Opera 23+, Firefox 39+, Safari 12+, iOS 10+ */
 }
 
-/* UI */
+@theme inline {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Source Serif 4", Georgia, serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
 
-@theme {
-  --font-sans: "Inter";
-  --font-serif: "Source Serif 4";
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
 }
 
-body {
-  background-color: var(--color-zinc-50);
+/* Light theme */
+:root {
+  color-scheme: light;
+
+  --background: #f8f7f4;
+  --surface: #ffffff;
+  --foreground: #292827;
+  --muted: #77736e;
+  --border: #e5e2dc;
+  --accent: #64748b;
+  --accent-soft: #e8edf3;
+}
+
+/* Dark theme */
+.dark {
+  color-scheme: dark;
+
+  --background: #202124;
+  --surface: #292a2d;
+  --foreground: #f0eee9;
+  --muted: #a7a6a3;
+  --border: #3b3c40;
+  --accent: #94a3b8;
+  --accent-soft: #343b46;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background: var(--background);
+    color: var(--foreground);
+  }
+
+  body {
+    margin: 0;
+    min-width: 320px;
+    background: var(--background);
+    color: var(--foreground);
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+  }
+
+  ::selection {
+    background: var(--accent-soft);
+    color: var(--foreground);
+  }
 }
