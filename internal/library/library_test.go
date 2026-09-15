@@ -185,3 +185,37 @@ func TestRepository_List_NewestFirst(t *testing.T) {
 		t.Errorf("order wrong: first=%s lastURL=%s", items[0].Title, items[2].URL)
 	}
 }
+
+// Regression: the library listing must carry author names like the reader
+// view does — bylines were previously missing from List rows.
+func TestRepository_List_HydratesAuthorsAndTags(t *testing.T) {
+	ctx := context.Background()
+	repo := NewRepository(testDB(t))
+	svc := NewService(&stubExtractor{result: stubResult()}, repo)
+
+	saved, err := svc.SaveArticle(ctx, "https://example.com/byline")
+	if err != nil {
+		t.Fatalf("SaveArticle: %v", err)
+	}
+
+	items, err := svc.ListArticles(ctx)
+	if err != nil {
+		t.Fatalf("ListArticles: %v", err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("len(items) = %d, want 1", len(items))
+	}
+	item := items[0]
+	if item.ID != saved.ID {
+		t.Fatalf("item.ID = %s, want %s", item.ID, saved.ID)
+	}
+	if len(item.Authors) != 2 || item.Authors[0] != "John Doe" || item.Authors[1] != "Jane Roe" {
+		t.Errorf("Authors = %v, want [John Doe Jane Roe] in saved order", item.Authors)
+	}
+	if len(item.Tags) != 2 {
+		t.Errorf("Tags = %v, want 2", item.Tags)
+	}
+	if item.Publisher != "Example Media" {
+		t.Errorf("Publisher = %q", item.Publisher)
+	}
+}

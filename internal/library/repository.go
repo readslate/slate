@@ -133,8 +133,9 @@ func (r *Repository) Save(ctx context.Context, a *Article) error {
 	return nil
 }
 
-// List returns all articles, newest first. Rows are lightweight: it is the
-// library listing, not the reader view.
+// List returns all articles, newest first, with authors and tags hydrated
+// so the library listing can show bylines. Relations are fetched in two
+// batched queries rather than one per article.
 func (r *Repository) List(ctx context.Context) ([]*Article, error) {
 	rows, err := r.db.QueryContext(ctx, articleSelectQuery+` ORDER BY articles.created_at DESC`)
 	if err != nil {
@@ -150,10 +151,89 @@ func (r *Repository) List(ctx context.Context) ([]*Article, error) {
 		}
 		out = append(out, a)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	byID := make(map[string]*Article, len(out))
+	ids := make([]string, 0, len(out))
+	for _, a := range out {
+		byID[a.ID] = a
+		ids = append(ids, a.ID)
+	}
+	// Chunk to stay well below SQLite's bound-parameter limit.
+	for start := 0; start < len(ids); start += relatedBatchSize {
+		end := min(start+relatedBatchSize, len(ids))
+		if err := r.attachRelatedNames(ctx, ids[start:end], byID); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
-// Get retrieves one article with its author and tag names.
+// relatedBatchSize caps the IN-list size per batched relation query.
+const relatedBatchSize = 500
+
+// attachRelatedNames fills Authors and Tags on the mapped articles for the
+// given id batch. Authors keep their saved order; tags are alphabetical.
+func (r *Repository) attachRelatedNames(ctx context.Context, ids []string, byID map[string]*Article) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+
+	authorRows, err := r.db.QueryContext(ctx, `
+		SELECT article_authors.article_id, authors.name
+		FROM article_authors
+		JOIN authors ON authors.id = article_authors.author_id
+		WHERE article_authors.article_id IN (`+placeholders+`)
+		ORDER BY article_authors.article_id, article_authors.author_order`, args...)
+	if err != nil {
+		return fmt.Errorf("list authors: %w", err)
+	}
+	defer authorRows.Close()
+	for authorRows.Next() {
+		var articleID, name string
+		if err := authorRows.Scan(&articleID, &name); err != nil {
+			return fmt.Errorf("scan list author: %w", err)
+		}
+		if a := byID[articleID]; a != nil {
+			a.Authors = append(a.Authors, name)
+		}
+	}
+	if err := authorRows.Err(); err != nil {
+		return err
+	}
+
+	tagRows, err := r.db.QueryContext(ctx, `
+		SELECT article_tags.article_id, tags.name
+		FROM article_tags
+		JOIN tags ON tags.id = article_tags.tag_id
+		WHERE article_tags.article_id IN (`+placeholders+`)
+		ORDER BY article_tags.article_id, tags.name`, args...)
+	if err != nil {
+		return fmt.Errorf("list tags: %w", err)
+	}
+	defer tagRows.Close()
+	for tagRows.Next() {
+		var articleID, name string
+		if err := tagRows.Scan(&articleID, &name); err != nil {
+			return fmt.Errorf("scan list tag: %w", err)
+		}
+		if a := byID[articleID]; a != nil {
+			a.Tags = append(a.Tags, name)
+		}
+	}
+	return tagRows.Err()
+}
+
+// Get retrieves one article with its author and tag names. Single-article
+// path: the two relation queries here are cheaper than the batched machinery
+// List needs.
 func (r *Repository) Get(ctx context.Context, id string) (*Article, error) {
 	row := r.db.QueryRowContext(ctx, articleSelectQuery+` WHERE articles.id = ?`, id)
 
