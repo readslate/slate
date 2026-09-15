@@ -1,60 +1,65 @@
-interface LibraryItemProps {
+import { Link } from "react-router-dom";
+import { Separator } from "@/components/separator";
+import { formatDate, formatReadTime } from "@/lib/format";
+
+// Mirrors ArticleListItem from the Go side (see lib/api.ts). Most metadata
+// fields are optional — a personal blog often has no author, publisher or
+// date — so every piece renders conditionally.
+export interface LibraryItemData {
+  id: string;
   title: string;
   description: string;
-  tags: string[];
-  author: string;
-  source: string;
-  date: string;
-  readTime: string;
-  selected?: boolean;
-  onSelect?: () => void;
+  publisher: string;
+  authors: string[] | null;
+  publishedAt: string | null;
+  readingTime: number;
+  status: string;
 }
 
-export function LibraryItem({
-  title,
-  description,
-  tags,
-  author,
-  source,
-  date,
-  readTime,
-  selected = false,
-  onSelect,
-}: LibraryItemProps) {
+interface LibraryItemProps {
+  item: LibraryItemData;
+}
+
+export function LibraryItem({ item }: LibraryItemProps) {
+  const author = item.authors?.[0];
+  const moreAuthors =
+    item.authors && item.authors.length > 1 ? ` +${item.authors.length - 1}` : "";
+  const date = formatDate(item.publishedAt);
+  const readTime = formatReadTime(item.readingTime);
+
   return (
-    <div
-      onClick={onSelect}
-      className="flex items-start gap-4 p-4 rounded-lg hover:bg-foreground/3 transition-colors cursor-pointer"
-    >
-      <div className="flex-1 min-w-0">
-        <h3 className="text-lg font-semibold leading-snug font-serif text-gray-900">
-          {title}
-        </h3>
-        <p className="mt-1 text-sm text-muted line-clamp-2 leading-relaxed">
-          {description}
-        </p>
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {tags.map((tag) => (
-            <Tag key="tag" tag={tag} />
-          ))}
+    <>
+      <Link
+        to={`/read/${item.id}`}
+        className="flex items-start gap-4 rounded-lg p-4 transition-colors hover:bg-foreground/3"
+      >
+        <div className="min-w-0 flex-1">
+          <h3 className="font-serif text-lg font-semibold leading-snug">
+            {item.title}
+          </h3>
+          {item.description && (
+            <p className="mt-1 line-clamp-2 text-sm leading-relaxed text-muted">
+              {item.description}
+            </p>
+          )}
         </div>
-      </div>
 
-      {/* Meta */}
-      <div className="shrink-0 text-right text-xs text-muted leading-relaxed space-y-0.5">
-        <p className="font-medium">{author}</p>
-        <p>{source}</p>
-        <p>{date}</p>
-        <p>{readTime} read</p>
-      </div>
-    </div>
-  );
-}
-
-function Tag({ tag }: { tag: string }) {
-  return (
-    <div className="text-xs font-normal bg-foreground/10 px-2 py-0.5 rounded-full">
-      {tag}
-    </div>
+        {/* Meta */}
+        {(author || item.publisher || date || readTime) && (
+          <div className="shrink-0 space-y-0.5 text-right text-xs leading-relaxed text-muted">
+            {author && (
+              <p className="font-medium text-foreground/80">
+                {author}
+                {moreAuthors}
+              </p>
+            )}
+            {item.publisher && <p>{item.publisher}</p>}
+            {date && <p>{date}</p>}
+            {readTime && <p>{readTime} read</p>}
+          </div>
+        )}
+      </Link>
+      <Separator />
+    </>
   );
 }
