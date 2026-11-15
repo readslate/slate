@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Name=Slate
+GenericName=Article Reader
+Comment=A local-first, distraction-free read-it-later app
+Exec=/usr/local/bin/slate
+Terminal=false
+Type=Application
+Icon=slate
+Categories=Office;Viewer;
+Keywords=reader;article;read-it-later;
+StartupWMClass=slate
+
+ 

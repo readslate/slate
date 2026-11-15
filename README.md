@@ -28,3 +28,39 @@ URL → fetch → extract → sanitize → store → read
 ```
 
 There are still plenty of edge cases in the extraction pipeline, and the UI is currently focused on getting the core reading experience working before adding more features.
+
+## Development
+
+Requirements: Go 1.26+, pnpm, the Wails v3 CLI, and the platform dependencies reported by `wails3 doctor` (on Linux: GTK4 and WebKitGTK 6.0).
+
+Run the app in development mode:
+
+```sh
+wails3 task dev
+```
+
+Build a production binary into `bin/`:
+
+```sh
+wails3 task build
+```
+
+Create a platform package:
+
+```sh
+wails3 task package
+```
+
+Run the Go tests:
+
+```sh
+go test ./...
+```
+
+After changing exported methods on `App`, regenerate the TypeScript bindings:
+
+```sh
+wails3 generate bindings -ts -i -clean=true
+```
+
+The generated bindings live in `frontend/bindings/`.
