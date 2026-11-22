@@ -31,9 +31,9 @@ There are still plenty of edge cases in the extraction pipeline, and the UI is c
 
 ## Development
 
-The shared React frontend and Tauri shell live under `frontend`. Install Rust, pnpm, and the [Tauri platform prerequisites](https://v2.tauri.app/start/prerequisites/). On Linux, Tauri uses GTK 3 and WebKitGTK 4.1.
+The React UI lives in `src/` and the Tauri and Rust app lives in `src-tauri/`. Install Rust, pnpm, and the [Tauri platform prerequisites](https://v2.tauri.app/start/prerequisites/). On Linux, Tauri uses GTK 3 and WebKitGTK 4.1.
 
-From `frontend`:
+From the repository root:
 
 ```sh
 pnpm install --frozen-lockfile
@@ -49,7 +49,7 @@ Desktop Tauri uses the existing `slate/slate.db` in the OS configuration directo
 
 After installing Android Studio, open its SDK Manager and install an Android SDK Platform, Platform-Tools, Build-Tools, Command-line Tools, and NDK (Side by side). Accept the SDK licenses when prompted. Set `JAVA_HOME` to Android Studio's bundled JDK, `ANDROID_HOME` to the SDK location shown in SDK Manager, and `NDK_HOME` to the installed version under `$ANDROID_HOME/ndk`. Add `$ANDROID_HOME/platform-tools` to `PATH`. See the [Tauri Android prerequisites](https://v2.tauri.app/start/prerequisites/#android).
 
-Enable USB debugging on the phone, connect it, and approve the device prompt. Verify it appears as `device` in `adb devices`. From `frontend`:
+Enable USB debugging on the phone, connect it, and approve the device prompt. Verify it appears as `device` in `adb devices`. From the repository root:
 
 ```sh
 pnpm exec tauri android init

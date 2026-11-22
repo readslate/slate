@@ -1,7 +1,7 @@
 .task
 bin
 node_modules
-frontend/dist
-frontend/src-tauri/target
-frontend/src-tauri/gen/schemas
+/dist/
+/src-tauri/target
+/src-tauri/gen/schemas
 build/linux/*.desktop
