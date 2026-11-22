@@ -1,9 +1,8 @@
-import { App, type ArticleDTO, type ArticleListItem } from "../../bindings/slate";
+import { invoke } from "@tauri-apps/api/core";
+import type { ArticleDTO, ArticleListItem } from "./article";
 
-export type { ArticleDTO, ArticleListItem };
+export type { ArticleDTO, ArticleListItem } from "./article";
 
-// Wails rejects failed calls with an Error (RuntimeError) or, in older
-// versions, the Go error string.
 export function errorMessage(err: unknown): string {
   if (typeof err === "string") return err;
   if (err instanceof Error) return err.message;
@@ -11,19 +10,7 @@ export function errorMessage(err: unknown): string {
 }
 
 export const appApi = {
-  async listArticles(): Promise<ArticleListItem[]> {
-    return (await App.ListArticles()) ?? [];
-  },
-
-  async saveArticle(url: string): Promise<ArticleDTO> {
-    const article = await App.SaveArticle(url);
-    if (!article) throw new Error("Article was not returned.");
-    return article;
-  },
-
-  async getArticle(id: string): Promise<ArticleDTO> {
-    const article = await App.GetArticle(id);
-    if (!article) throw new Error("Article was not found.");
-    return article;
-  },
+  listArticles: () => invoke<ArticleListItem[]>("list_articles"),
+  saveArticle: (url: string) => invoke<ArticleDTO>("save_article", { url }),
+  getArticle: (id: string) => invoke<ArticleDTO>("get_article", { id }),
 };

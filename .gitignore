@@ -2,6 +2,6 @@
 bin
 node_modules
 frontend/dist
+frontend/src-tauri/target
+frontend/src-tauri/gen/schemas
 build/linux/*.desktop
-build/linux/appimage/build
-build/windows/nsis/MicrosoftEdgeWebview2Setup.exe

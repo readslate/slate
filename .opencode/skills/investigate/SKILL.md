@@ -17,7 +17,7 @@ Use this when the implementation is unfamiliar, a bug is unclear, or a change ma
 ## Workflow
 
 1. Clarify the question being investigated and define the relevant scope.
-2. Find the entry point: UI event, Wails binding, API, command, or other caller.
+2. Find the entry point: UI event, Tauri command, API, or other caller.
 3. Trace the data and control flow through the relevant frontend, backend, persistence, and external boundaries.
 4. Inspect types, interfaces, state ownership, error paths, and tests.
 5. Check configuration and build/test commands when relevant.

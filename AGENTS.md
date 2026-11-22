@@ -2,7 +2,7 @@
 
 ## Product
 
-This is a small, local-first desktop reading app built with Wails, Go, and React.
+This is a small, local-first desktop reading app built with Tauri, Rust, and React.
 
 Its purpose is to make reading saved web articles feel fast, calm, and comfortable. The product should do a few things well:
 
@@ -36,11 +36,7 @@ Keyboard-centric navigation is an important UX direction, but individual shortcu
 
 ## Current Baseline
 
-The application currently has a basic Wails + Go + React implementation. Users can save sites/articles and view their content. There is no highlighting implementation yet.
-
-The current HTML-based rendering approach does not produce a reliable reading view for every source. Some pages, including Paul Graham's site, have displayed unwanted layout artifacts such as borders and other source-site styling.
-
-The current direction is to introduce an application-owned document/text representation for article content and render that representation, rather than depending on the source page's layout and CSS. Treat this as an evolving design: inspect the existing implementation before changing it, preserve working behavior, and do not assume a particular schema has already been chosen.
+Users can save articles from URLs and read them from a local SQLite library. The Tauri backend reads the existing SQLite schema and versioned article document format. The React reader renders structured blocks and retains a sanitized HTML fallback for older saved articles. Highlighting has yet to be implemented.
 
 Update this section when the baseline materially changes.
 
@@ -48,9 +44,9 @@ Update this section when the baseline materially changes.
 
 The intended responsibility split is:
 
-- **Go backend:** application/domain logic, article retrieval and extraction, conversion into the application's document representation, and local persistence.
+- **Rust backend:** application/domain logic, article retrieval and extraction, conversion into the application's document representation, and local persistence.
 - **React frontend:** reading presentation, navigation, selection/highlighting interactions, and other UI behavior.
-- **Wails boundary:** a small, explicit interface between the Go application and the frontend.
+- **Tauri commands:** a small, explicit interface between the Rust application and the frontend.
 
 This is a direction, not permission to restructure the whole repository. First inspect the actual code and follow its existing shape where it is sound. Keep changes local. Do not create layers, packages, interfaces, or abstractions solely to make the architecture look more elaborate.
 
@@ -58,7 +54,7 @@ Keep article extraction, document representation, persistence, and rendering con
 
 ## Article Document Model
 
-The application is moving toward a structured representation of article content. Treat the source HTML as input to extraction, not as the application's presentation model.
+The application stores a versioned, structured representation of article content. Treat the source HTML as input to extraction, not as the application's presentation model.
 
 When working on this area:
 
@@ -100,20 +96,20 @@ Do not invent numeric performance targets. Measure before claiming that a change
 - Prefer the smallest complete change that satisfies the stated behavior.
 - Follow established repository conventions unless there is a concrete reason to change them.
 - Avoid speculative abstractions, unnecessary dependencies, premature generalization, and unrelated refactoring.
-- Keep Go/React/Wails contracts explicit and consistent. Do not duplicate domain rules in the frontend and backend.
+- Keep Rust, React, and Tauri contracts explicit and consistent. Do not duplicate domain rules in the frontend and backend.
 - Handle errors at meaningful boundaries and preserve useful context for diagnosis.
 - Keep comments sparse. Comments should explain why a non-obvious decision or invariant exists, not restate what the code does.
 - Do not silently change persisted formats, public interfaces, or user-visible behavior outside the requested scope.
 
 ## Verification
 
-Before running commands, inspect the repository's `go.mod`, `package.json`, Wails configuration, Makefile, scripts, and existing CI workflows to discover the actual build and test commands. Do not guess command names or claim a check passed unless it was run successfully.
+Before running commands, inspect the repository's `Cargo.toml`, `package.json`, Tauri configuration, scripts, and existing CI workflows to discover the actual build and test commands. Do not guess command names or claim a check passed unless it was run successfully.
 
 For each change:
 
 - Add or update tests for changed behavior, especially article extraction, document conversion, serialization, and rendering boundaries where relevant.
 - Run the narrowest relevant tests first, then broader checks when practical.
-- Build the Go backend and frontend when the change affects their integration.
+- Build the Rust backend and frontend when the change affects their integration.
 - For reading UI changes, verify the actual application behavior when the local environment supports it; a passing unit test alone does not prove the reading experience is correct.
 - Include representative ordinary articles and known problematic sources in manual or automated verification when changing extraction or rendering.
 - Report checks that could not be run and why. Never describe unverified behavior as tested.
@@ -129,7 +125,7 @@ For each change:
 
 For a small, well-understood change, make the change directly and report the result.
 
-For a change that crosses package boundaries, changes the article document model, affects persisted data, or changes the Go/React contract:
+For a change that crosses package boundaries, changes the article document model, affects persisted data, or changes the Rust/React contract:
 
 1. Investigate and explain the existing flow.
 2. Propose the smallest design, including important types/contracts and failure cases.

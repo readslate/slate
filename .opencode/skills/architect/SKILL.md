@@ -5,7 +5,7 @@ description: Settle data shapes, ownership, module boundaries, and contracts bef
 
 # Architect
 
-Use this before changes that introduce a domain model, cross a Go/React/Wails boundary, alter persistence, or affect multiple subsystems. Do not use it for a trivial local edit.
+Use this before changes that introduce a domain model, cross a Rust/React/Tauri boundary, alter persistence, or affect multiple subsystems. Do not use it for a trivial local edit.
 
 ## Workflow
 

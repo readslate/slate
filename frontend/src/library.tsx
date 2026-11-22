@@ -42,11 +42,11 @@ export default function Library() {
   const hasArticles = articles.length > 0;
 
   return (
-    <div className="flex h-screen">
+    <div className="flex h-dvh flex-col sm:flex-row">
       <Sidebar onAddClick={() => setAddOpen(true)} />
 
       <main className="flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-3xl space-y-10 px-8 py-16">
+        <div className="mx-auto max-w-3xl space-y-10 px-6 py-8 sm:px-8 sm:py-16">
           <div>
             <h1 className="font-serif text-3xl">Library</h1>
             <p className="font-sans text-muted">

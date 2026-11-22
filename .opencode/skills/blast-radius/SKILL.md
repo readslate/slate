@@ -5,7 +5,7 @@ description: Determine what a seemingly local change could affect by tracing its
 
 # Blast Radius
 
-Use this when a small diff may affect other parts of the application, especially shared types, document formats, persistence, Wails bindings, or rendering behavior.
+Use this when a small diff may affect other parts of the application, especially shared types, document formats, persistence, Tauri commands, or rendering behavior.
 
 ## Workflow
 
@@ -23,7 +23,7 @@ Use only the questions relevant to the change:
 
 - Does a type or serialized structure have other consumers?
 - Could saved user data stop loading or change meaning?
-- Does a Go/Wails binding change affect React callers?
+- Does a Tauri command change affect React callers?
 - Does extraction output change what the renderer or future highlighter receives?
 - Could ordering, identity, text offsets, or Unicode handling change?
 - Are errors or cancellation handled differently?

@@ -1,9 +1,5 @@
-import type { ArticleDTO } from "@/lib/api";
+import type { ArticleDocument, DocumentBlock, DocumentInline } from "@/lib/article";
 import { Fragment, type ReactNode } from "react";
-
-export type ArticleDocument = NonNullable<ArticleDTO["document"]>;
-export type DocumentBlock = NonNullable<ArticleDocument["blocks"]>[number];
-type DocumentInline = NonNullable<DocumentBlock["inlines"]>[number];
 
 // DocumentView renders the application-owned article document. Every value is
 // rendered as React text or a known element; no source HTML is injected.
