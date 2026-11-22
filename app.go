@@ -123,6 +123,7 @@ func toArticleDTO(a *library.Article) *ArticleDTO {
 		PublishedAt:        a.PublishedAt,
 		ModifiedAt:         a.ModifiedAt,
 		ContentHTML:        a.ContentHTML,
+		Document:           a.Document,
 		WordCount:          a.WordCount,
 		ReadingTimeSeconds: a.ReadingTimeSeconds,
 		Status:             a.Status,

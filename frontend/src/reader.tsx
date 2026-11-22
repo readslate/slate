@@ -1,11 +1,12 @@
 import { ArticleContent } from "@/components/article-content";
+import { DocumentView } from "@/components/document-view";
 import { appApi, errorMessage, type ArticleDTO } from "@/lib/api";
 import { formatDate, formatReadTime } from "@/lib/format";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
-// Reader view: loads a single article by id and renders its metadata plus
-// the sanitized extracted HTML. A focused standalone view — no sidebar.
+// Reader view: loads a single article by id and renders its metadata plus the
+// structured document, falling back to the legacy sanitized HTML.
 export default function Reader() {
   const { id } = useParams<{ id: string }>();
 
@@ -90,7 +91,7 @@ function ArticleView({ article }: { article: ArticleDTO }) {
   const original = article.canonicalUrl || article.url;
 
   return (
-    <main className="mx-auto max-w-3xl px-6 py-12 sm:py-16">
+    <main className="mx-auto max-w-3xl px-6 py-12 sm:py-16 overflow-auto">
       <BackLink />
 
       <header className="mt-8 border-b border-border pb-8">
@@ -115,7 +116,11 @@ function ArticleView({ article }: { article: ArticleDTO }) {
         )}
       </header>
 
-      <ArticleContent html={article.contentHtml} />
+      {article.document ? (
+        <DocumentView document={article.document} />
+      ) : (
+        <ArticleContent html={article.contentHtml} />
+      )}
     </main>
   );
 }

@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"slate/internal/document"
 )
 
 // Metadata holds article metadata gathered from a page. Every field except
@@ -25,13 +27,14 @@ type Metadata struct {
 }
 
 // ExtractedArticle is the full result of extracting a page: metadata plus a
-// cleaned HTML body and its plain-text representation.
+// cleaned HTML body, its semantic document representation, and plain text.
 type ExtractedArticle struct {
 	SourceURL        string
 	CanonicalURL     string
 	Metadata         Metadata
 	ContentHTML      string
 	ContentText      string
+	Document         *document.Document
 	ExtractionMethod string
 }
 

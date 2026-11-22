@@ -5,12 +5,14 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"slate/internal/article"
 	"slate/internal/database"
+	"slate/internal/document"
 )
 
 func testDB(t *testing.T) *sql.DB {
@@ -184,6 +186,133 @@ func TestRepository_List_NewestFirst(t *testing.T) {
 	if items[0].Title != "Understanding Raft" || !strings.Contains(items[2].URL, "one") {
 		t.Errorf("order wrong: first=%s lastURL=%s", items[0].Title, items[2].URL)
 	}
+}
+
+func TestRepository_PersistsDocumentAndBlockIDs(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	repo := NewRepository(db)
+
+	doc, err := document.FromHTML(
+		`<h2>Section</h2><p>Some article text.</p><ul><li>One</li></ul>`,
+		"Understanding Raft",
+	)
+	if err != nil {
+		t.Fatalf("FromHTML: %v", err)
+	}
+	res := stubResult()
+	res.Document = doc
+	res.ContentText = doc.PlainText()
+
+	svc := NewService(&stubExtractor{result: res}, repo)
+	saved, err := svc.SaveArticle(ctx, "https://example.com/raft")
+	if err != nil {
+		t.Fatalf("SaveArticle: %v", err)
+	}
+	if saved.Document == nil {
+		t.Fatal("saved article has no document")
+	}
+
+	got, err := svc.GetArticle(ctx, saved.ID)
+	if err != nil {
+		t.Fatalf("GetArticle: %v", err)
+	}
+	if got.Document == nil {
+		t.Fatal("reloaded article has no document")
+	}
+	if !reflect.DeepEqual(saved.Document, got.Document) {
+		t.Errorf("document changed across persistence:\nsaved: %+v\nloaded: %+v", saved.Document, got.Document)
+	}
+	if !reflect.DeepEqual(blockIDs(saved.Document.Blocks), blockIDs(got.Document.Blocks)) {
+		t.Error("block IDs changed across persistence")
+	}
+
+	var raw string
+	if err := db.QueryRow(`SELECT document_json FROM articles WHERE id = ?`, saved.ID).Scan(&raw); err != nil {
+		t.Fatalf("read document_json: %v", err)
+	}
+	if !strings.Contains(raw, `"version":1`) || !strings.Contains(raw, `"id":"b1"`) {
+		t.Errorf("unexpected persisted document: %s", raw)
+	}
+}
+
+func TestRepository_GetWithoutDocumentUsesLegacyFallback(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	repo := NewRepository(db)
+	svc := NewService(&stubExtractor{result: stubResult()}, repo)
+
+	saved, err := svc.SaveArticle(ctx, "https://example.com/legacy")
+	if err != nil {
+		t.Fatalf("SaveArticle: %v", err)
+	}
+	got, err := svc.GetArticle(ctx, saved.ID)
+	if err != nil {
+		t.Fatalf("GetArticle: %v", err)
+	}
+	if got.Document != nil {
+		t.Fatalf("legacy article has a document: %+v", got.Document)
+	}
+	if got.ContentHTML != "<p>Consensus explained.</p>" {
+		t.Errorf("legacy HTML = %q", got.ContentHTML)
+	}
+
+	for _, payload := range []string{
+		`{`,
+		`{"version":99,"blocks":[]}`,
+		`{"version":1,"blocks":[{"id":"b1","type":"paragraph","text":"Hi"}]}`,
+	} {
+		if _, err := db.Exec(`UPDATE articles SET document_json = ? WHERE id = ?`, payload, saved.ID); err != nil {
+			t.Fatalf("set invalid document: %v", err)
+		}
+		got, err = repo.Get(ctx, saved.ID)
+		if err != nil {
+			t.Fatalf("Get with invalid document: %v", err)
+		}
+		if got.Document != nil {
+			t.Errorf("invalid document was exposed: %+v", got.Document)
+		}
+		if got.ContentHTML != "<p>Consensus explained.</p>" {
+			t.Errorf("fallback HTML changed: %q", got.ContentHTML)
+		}
+	}
+}
+
+func TestArticleFromExtracted_UsesDocumentTextForMetrics(t *testing.T) {
+	doc, err := document.FromHTML(`<p>One two three four five.</p>`, "")
+	if err != nil {
+		t.Fatalf("FromHTML: %v", err)
+	}
+	res := stubResult()
+	res.Document = doc
+	res.ContentText = "stale text from an older path"
+
+	saved := ArticleFromExtracted(res)
+	if saved.Document == nil {
+		t.Fatal("document was dropped")
+	}
+	if saved.ContentText != "One two three four five." {
+		t.Errorf("ContentText = %q, want document text", saved.ContentText)
+	}
+	if saved.WordCount != 5 {
+		t.Errorf("WordCount = %d, want 5", saved.WordCount)
+	}
+	if saved.ReadingTimeSeconds <= 0 {
+		t.Errorf("ReadingTimeSeconds = %d, want positive", saved.ReadingTimeSeconds)
+	}
+}
+
+func blockIDs(blocks []document.Block) []string {
+	var ids []string
+	var walk func([]document.Block)
+	walk = func(blocks []document.Block) {
+		for _, b := range blocks {
+			ids = append(ids, b.ID)
+			walk(b.Children)
+		}
+	}
+	walk(blocks)
+	return ids
 }
 
 // Regression: the library listing must carry author names like the reader

@@ -7,6 +7,8 @@ import (
 	"fmt"
 
 	"github.com/PuerkitoBio/goquery"
+
+	"slate/internal/document"
 )
 
 // ErrNoContent is returned when no meaningful article body could be located
@@ -66,7 +68,16 @@ func (e *DefaultExtractor) Extract(ctx context.Context, rawURL string) (*Extract
 	e.content.Clean(root)
 
 	contentHTML := e.content.Normalize(root, finalURL)
-	contentText := e.content.Text(root)
+	docModel, docErr := document.FromHTML(contentHTML, meta.Title)
+	contentText := ""
+	if docErr == nil && docModel != nil {
+		contentText = docModel.PlainText()
+	} else {
+		// Conversion is best-effort: keep the legacy text rather than losing
+		// an otherwise readable article.
+		contentText = e.content.Text(root)
+		docModel = nil
+	}
 	if len(contentText) < minContentTextLength {
 		// Most likely a client-rendered SPA or a non-article page; those
 		// need a site-specific extractor or a headless fetch later.
@@ -79,6 +90,7 @@ func (e *DefaultExtractor) Extract(ctx context.Context, rawURL string) (*Extract
 		Metadata:         meta,
 		ContentHTML:      contentHTML,
 		ContentText:      contentText,
+		Document:         docModel,
 		ExtractionMethod: "default",
 	}, nil
 }
