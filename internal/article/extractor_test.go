@@ -3,8 +3,12 @@ package article
 import (
 	"context"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"slate/internal/document"
 )
 
 func TestDefaultExtractor_Extract_EndToEnd(t *testing.T) {
@@ -85,8 +89,100 @@ func TestDefaultExtractor_Extract_EndToEnd(t *testing.T) {
 	if CountWords(res.ContentText) < 100 {
 		t.Errorf("ContentText too short: %d words", CountWords(res.ContentText))
 	}
+	if res.Document == nil {
+		t.Fatal("Document is nil")
+	}
+	if res.ContentText != res.Document.PlainText() {
+		t.Error("ContentText is not derived from the document")
+	}
 	if gotUA == "" {
 		t.Error("request had no User-Agent")
+	}
+}
+
+func TestDefaultExtractor_OldStyleLayoutPage(t *testing.T) {
+	page, err := os.ReadFile(filepath.Join("testdata", "old-style.html"))
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+
+	requests := 0
+	srv := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		w.Write(page)
+	})
+
+	res, err := NewDefaultExtractor().Extract(context.Background(), srv.URL+"/greatwork")
+	if err != nil {
+		t.Fatalf("Extract: %v", err)
+	}
+	if requests != 1 {
+		t.Errorf("requests = %d, want exactly 1", requests)
+	}
+	if res.Document == nil {
+		t.Fatal("Document is nil")
+	}
+	if res.Document.Version != document.Version {
+		t.Errorf("document version = %d", res.Document.Version)
+	}
+	if res.ContentText != res.Document.PlainText() {
+		t.Error("ContentText is not derived from the document")
+	}
+
+	var tableBlocks, imageBlocks int
+	var paragraphTexts []string
+	var links []string
+	var walk func([]document.Block)
+	walk = func(blocks []document.Block) {
+		for _, b := range blocks {
+			switch b.Type {
+			case document.BlockTable:
+				tableBlocks++
+			case document.BlockImage:
+				imageBlocks++
+			case document.BlockParagraph:
+				paragraphTexts = append(paragraphTexts, b.Text)
+			}
+			for _, in := range b.Inlines {
+				if in.Type == document.InlineLink {
+					links = append(links, in.Href)
+				}
+			}
+			walk(b.Children)
+		}
+	}
+	walk(res.Document.Blocks)
+
+	if tableBlocks != 0 {
+		t.Errorf("layout table became %d data table blocks", tableBlocks)
+	}
+	if imageBlocks != 0 {
+		t.Errorf("decorative images became %d image blocks", imageBlocks)
+	}
+
+	joined := strings.Join(paragraphTexts, "\n")
+	for _, want := range []string{
+		"The first thing to do is to decide what to work on.",
+		"Then work on it with intensity.",
+		"Most people stop too early, just before the interesting part.",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing paragraph %q in %q", want, joined)
+		}
+	}
+	foundEssayLink := false
+	for _, href := range links {
+		if strings.HasSuffix(href, "/greatwork") {
+			foundEssayLink = true
+		}
+	}
+	if !foundEssayLink {
+		t.Errorf("meaningful link lost; links = %v", links)
+	}
+
+	// The HTML fallback keeps the legacy representation for old articles.
+	if !strings.Contains(res.ContentHTML, "<table") {
+		t.Error("legacy HTML representation unexpectedly changed")
 	}
 }
 

@@ -81,6 +81,52 @@ func TestClean_RemovesNoise(t *testing.T) {
 	}
 }
 
+func TestClean_RemovesTrackingPixelsBeforeNormalization(t *testing.T) {
+	page := `<article>
+		<p>` + strings.Repeat("Keep this prose. ", 20) + `</p>
+		<img src="/pixel.gif" width="1" height="1" alt="">
+		<img src="/spacer.gif" alt="">
+		<img src="/beacon" style="width: 1px; height: 1px">
+		<img src="/photo.png" width="800" height="600" alt="A real photo">
+	</article>`
+
+	content := newContentExtractor()
+	root := content.FindArticleRoot(mustDoc(t, page))
+	content.Clean(root)
+	html, _ := root.Html()
+
+	for _, bad := range []string{"pixel.gif", "spacer.gif", "/beacon"} {
+		if strings.Contains(html, bad) {
+			t.Errorf("tracking image %q survived cleaning", bad)
+		}
+	}
+	if !strings.Contains(html, "/photo.png") {
+		t.Error("real article image was removed")
+	}
+}
+
+func TestNormalize_CodeLineWrappersBecomeNewlines(t *testing.T) {
+	page := `<article>
+		<pre><code class="language-go"><div>if err != nil {</div><div>    return err</div><div>}</div></code></pre>
+		<p>` + strings.Repeat("Filler so the root has body text. ", 20) + `</p>
+	</article>`
+
+	content := newContentExtractor()
+	root := content.FindArticleRoot(mustDoc(t, page))
+	content.Clean(root)
+	out := content.Normalize(root, "https://example.com/")
+
+	if strings.Contains(out, "<pre><code class=\"language-go\"><p>") {
+		t.Errorf("code line wrappers became paragraphs: %s", out)
+	}
+	if !strings.Contains(out, "if err != nil {\n    return err\n}") {
+		t.Errorf("code lines were not preserved as newlines: %q", out)
+	}
+	if !strings.Contains(out, `<code class="language-go">`) {
+		t.Errorf("code language class was lost: %q", out)
+	}
+}
+
 func TestNormalize_WhitelistAndParagraphing(t *testing.T) {
 	page := `<html><body><main>
 		<p>Intro paragraph.</p>
@@ -132,6 +178,38 @@ func TestNormalize_DivWithDirectTextBecomesParagraph(t *testing.T) {
 
 	if !strings.Contains(out, "<p>Solo text in a styled div.</p>") {
 		t.Errorf("div text not wrapped in <p>, got: %s", out)
+	}
+}
+
+func TestNormalize_PreservesStructuralElements(t *testing.T) {
+	page := `<article>
+		<figure>
+			<img src="/chart.png" alt="Chart">
+			<figcaption>Caption text.</figcaption>
+		</figure>
+		<table>
+			<thead><tr><th scope="col">Rate</th></tr></thead>
+			<tbody><tr><td>148/s</td></tr></tbody>
+		</table>
+		<pre><code class="language-go">fmt.Println("hi")</code></pre>
+		<ul><li>Outer<ol><li>Inner</li></ol></li></ul>
+	</article>`
+
+	content := newContentExtractor()
+	root := content.FindArticleRoot(mustDoc(t, page))
+	content.Clean(root)
+	out := content.Normalize(root, "https://example.com/")
+
+	for _, want := range []string{
+		"<figure>",
+		"<figcaption>Caption text.</figcaption>",
+		"<thead><tr><th>Rate</th></tr></thead>",
+		"<pre><code class=\"language-go\">fmt.Println(&#34;hi&#34;)</code></pre>",
+		"<ul><li>Outer<ol><li>Inner</li></ol></li></ul>",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("normalized html missing %q\ngot: %s", want, out)
+		}
 	}
 }
 

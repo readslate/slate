@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
 	"slate/internal/article"
+	"slate/internal/document"
 )
 
 // ErrNotFound is returned when no article with the given ID or URL exists.
@@ -28,6 +30,7 @@ type Article struct {
 	ModifiedAt         *time.Time
 	ContentHTML        string
 	ContentText        string
+	Document           *document.Document
 	WordCount          int
 	ReadingTimeSeconds int
 	Status             string
@@ -66,6 +69,15 @@ func (r *Repository) ExistsByURL(ctx context.Context, rawURL, canonicalURL strin
 // Save inserts an article and links its publisher, authors and tags inside
 // a single transaction; reference rows are upserted idempotently.
 func (r *Repository) Save(ctx context.Context, a *Article) error {
+	var documentJSON any
+	if a.Document != nil {
+		data, err := document.Marshal(a.Document)
+		if err != nil {
+			return fmt.Errorf("encode article document: %w", err)
+		}
+		documentJSON = string(data)
+	}
+
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
@@ -86,12 +98,13 @@ func (r *Repository) Save(ctx context.Context, a *Article) error {
 			id, url, canonical_url, title, description, publisher_id,
 			published_at, modified_at, content_html, content_text,
 			word_count, reading_time_seconds, status, language,
-			extraction_method, created_at, updated_at, fetched_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			extraction_method, created_at, updated_at, fetched_at, document_json
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.ID, a.URL, nullString(a.CanonicalURL), a.Title, nullString(a.Description), publisherID,
 		nullTime(a.PublishedAt), nullTime(a.ModifiedAt), a.ContentHTML, a.ContentText,
 		a.WordCount, a.ReadingTimeSeconds, a.Status, nullString(a.Language),
 		nullString(a.ExtractionMethod), formatTime(a.CreatedAt), formatTime(a.UpdatedAt), formatTime(a.FetchedAt),
+		documentJSON,
 	)
 	if err != nil {
 		return fmt.Errorf("insert article: %w", err)
@@ -145,7 +158,7 @@ func (r *Repository) List(ctx context.Context) ([]*Article, error) {
 
 	var out []*Article
 	for rows.Next() {
-		a, err := scanArticle(rows)
+		a, err := scanArticle(rows, false)
 		if err != nil {
 			return nil, err
 		}
@@ -235,9 +248,9 @@ func (r *Repository) attachRelatedNames(ctx context.Context, ids []string, byID 
 // path: the two relation queries here are cheaper than the batched machinery
 // List needs.
 func (r *Repository) Get(ctx context.Context, id string) (*Article, error) {
-	row := r.db.QueryRowContext(ctx, articleSelectQuery+` WHERE articles.id = ?`, id)
+	row := r.db.QueryRowContext(ctx, articleGetQuery+` WHERE articles.id = ?`, id)
 
-	a, err := scanArticle(row)
+	a, err := scanArticle(row, true)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -282,34 +295,47 @@ func (r *Repository) relatedNames(ctx context.Context, query, id string) ([]stri
 	return names, rows.Err()
 }
 
-// articleSelectQuery is the shared projection for Get/List. Columns are
+// articleSelectColumns is the shared projection for Get/List. Columns are
 // qualified because the publishers join introduces duplicate names (id, name).
-const articleSelectQuery = `SELECT
+const articleSelectColumns = `SELECT
 	articles.id, articles.url, articles.canonical_url, articles.title,
 	articles.description, articles.published_at, articles.modified_at,
 	articles.content_html, articles.content_text, articles.word_count,
 	articles.reading_time_seconds, articles.status, articles.language,
 	articles.extraction_method, articles.extraction_error,
 	articles.created_at, articles.updated_at, articles.fetched_at,
-	COALESCE(publishers.name, '')
+	COALESCE(publishers.name, '')`
+
+const articleSelectFrom = `
 FROM articles
 LEFT JOIN publishers ON publishers.id = articles.publisher_id`
 
+// List deliberately omits document_json; decoding every document for the
+// library index would be wasted work.
+const articleSelectQuery = articleSelectColumns + articleSelectFrom
+
+const articleGetQuery = articleSelectColumns + `, articles.document_json` + articleSelectFrom
+
 type rowScanner interface{ Scan(dest ...any) error }
 
-func scanArticle(row rowScanner) (*Article, error) {
+func scanArticle(row rowScanner, withDocument bool) (*Article, error) {
 	var a Article
 	var canonical, description, language, extractionMethod, extractionError sql.NullString
 	var publisher sql.NullString
+	var documentJSON sql.NullString
 	var publishedAt, modifiedAt nullTextTime
 	var createdAt, updatedAt, fetchedAt nullTextTime
-	err := row.Scan(
+	dest := []any{
 		&a.ID, &a.URL, &canonical, &a.Title, &description,
 		&publishedAt, &modifiedAt,
 		&a.ContentHTML, &a.ContentText, &a.WordCount, &a.ReadingTimeSeconds,
 		&a.Status, &language, &extractionMethod, &extractionError,
 		&createdAt, &updatedAt, &fetchedAt, &publisher,
-	)
+	}
+	if withDocument {
+		dest = append(dest, &documentJSON)
+	}
+	err := row.Scan(dest...)
 	if err != nil {
 		return nil, err
 	}
@@ -324,6 +350,17 @@ func scanArticle(row rowScanner) (*Article, error) {
 	a.CreatedAt = createdAt.valueOr(time.Now())
 	a.UpdatedAt = updatedAt.valueOr(time.Now())
 	a.FetchedAt = fetchedAt.valueOr(time.Now())
+
+	if withDocument && documentJSON.Valid && documentJSON.String != "" {
+		doc, err := document.Unmarshal([]byte(documentJSON.String))
+		if err != nil {
+			// Keep the article readable through its legacy HTML fallback
+			// rather than failing the whole read.
+			log.Printf("article %s: ignoring invalid document: %v", a.ID, err)
+		} else {
+			a.Document = doc
+		}
+	}
 	return &a, nil
 }
 
@@ -453,9 +490,14 @@ func formatTime(t time.Time) string {
 }
 
 // ArticleFromExtracted maps an extraction result onto the persistence model.
-// ID and timestamps are assigned here; status starts as "unread".
+// ID and timestamps are assigned here; status starts as "unread". Plain text
+// and reading metrics come from the document when one is available.
 func ArticleFromExtracted(ext *article.ExtractedArticle) *Article {
 	now := time.Now()
+	contentText := ext.ContentText
+	if ext.Document != nil {
+		contentText = ext.Document.PlainText()
+	}
 	return &Article{
 		ID:                 newID(),
 		URL:                ext.SourceURL,
@@ -468,9 +510,10 @@ func ArticleFromExtracted(ext *article.ExtractedArticle) *Article {
 		PublishedAt:        ext.Metadata.PublishedAt,
 		ModifiedAt:         ext.Metadata.ModifiedAt,
 		ContentHTML:        ext.ContentHTML,
-		ContentText:        ext.ContentText,
-		WordCount:          article.CountWords(ext.ContentText),
-		ReadingTimeSeconds: article.ReadingTimeSeconds(article.CountWords(ext.ContentText)),
+		ContentText:        contentText,
+		Document:           ext.Document,
+		WordCount:          article.CountWords(contentText),
+		ReadingTimeSeconds: article.ReadingTimeSeconds(article.CountWords(contentText)),
 		Status:             "unread",
 		Language:           ext.Metadata.Language,
 		ExtractionMethod:   ext.ExtractionMethod,

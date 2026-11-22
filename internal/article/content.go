@@ -3,6 +3,7 @@ package article
 import (
 	"math"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -203,6 +204,80 @@ const noisePattern = `[class*="advert" i],[id*="advert" i],` +
 func (e *ContentExtractor) Clean(root *goquerySelection) {
 	root.Find(noisySelector).Remove()
 	root.Find(noisePattern).Remove()
+	removeTrackingPixels(root)
+}
+
+// removeTrackingPixels drops obvious tracking and spacer images while the
+// original DOM still carries dimensions and styling attributes. Normalization
+// strips those attributes, so this must happen before Normalize.
+func removeTrackingPixels(root *goquerySelection) {
+	root.Find("img").Each(func(_ int, img *goquerySelection) {
+		if isTrackingPixel(img) {
+			img.Remove()
+		}
+	})
+}
+
+func isTrackingPixel(img *goquerySelection) bool {
+	src := strings.TrimSpace(imageAttr(img, "src"))
+	if src == "" {
+		return true
+	}
+
+	width := imageDimension(img, "width")
+	height := imageDimension(img, "height")
+	if (width > 0 && width <= 2) || (height > 0 && height <= 2) {
+		return true
+	}
+
+	haystack := strings.ToLower(strings.Join([]string{
+		src,
+		imageAttr(img, "class"),
+		imageAttr(img, "id"),
+		imageAttr(img, "alt"),
+	}, " "))
+	for _, token := range []string{
+		"tracking-pixel", "tracking_pixel", "pixel.gif", "pixel.png",
+		"spacer", "beacon", "1x1", "blank.gif", "transparent.gif",
+	} {
+		if strings.Contains(haystack, token) {
+			return true
+		}
+	}
+	return false
+}
+
+func imageAttr(img *goquerySelection, name string) string {
+	value, _ := img.Attr(name)
+	return value
+}
+
+func imageDimension(img *goquerySelection, name string) int {
+	if raw, ok := img.Attr(name); ok {
+		if n, ok := parseCSSDimension(raw); ok {
+			return n
+		}
+	}
+	style, _ := img.Attr("style")
+	for _, declaration := range strings.Split(style, ";") {
+		property, value, ok := strings.Cut(declaration, ":")
+		if !ok || !strings.EqualFold(strings.TrimSpace(property), name) {
+			continue
+		}
+		if n, ok := parseCSSDimension(value); ok {
+			return n
+		}
+	}
+	return 0
+}
+
+func parseCSSDimension(raw string) (int, bool) {
+	raw = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(raw)), "px")
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
 }
 
 /*
@@ -295,12 +370,82 @@ func renderNode(sb *strings.Builder, n *htmlNode, base *urlURL) {
 	sb.WriteString(tag)
 	sb.WriteString(attrs)
 	sb.WriteString(">")
+	if tag == "pre" {
+		renderPreContent(sb, n, base)
+		sb.WriteString("</pre>")
+		return
+	}
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
 		renderNode(sb, c, base)
 	}
 	sb.WriteString("</")
 	sb.WriteString(tag)
 	sb.WriteString(">")
+}
+
+// renderPreContent keeps code text intact and converts line-wrapper elements
+// used by older sites into newlines instead of normalizing them into <p>
+// elements inside <pre>.
+func renderPreContent(sb *strings.Builder, n *htmlNode, base *urlURL) {
+	meaningful := 0
+	var onlyCode *htmlNode
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type == htmlNodeText && strings.TrimSpace(c.Data) == "" {
+			continue
+		}
+		meaningful++
+		if meaningful == 1 && c.Type == htmlNodeElement && strings.EqualFold(c.Data, "code") {
+			onlyCode = c
+		} else {
+			onlyCode = nil
+		}
+	}
+
+	if onlyCode != nil {
+		sb.WriteString("<code")
+		sb.WriteString(writeAttrs(onlyCode, "code", base))
+		sb.WriteString(">")
+		sb.WriteString(htmlEscapeString(preText(onlyCode)))
+		sb.WriteString("</code>")
+		return
+	}
+	sb.WriteString(htmlEscapeString(preText(n)))
+}
+
+func preText(n *htmlNode) string {
+	var sb strings.Builder
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		switch c.Type {
+		case htmlNodeText:
+			sb.WriteString(c.Data)
+		case htmlNodeElement:
+			tag := strings.ToLower(c.Data)
+			switch {
+			case tag == "br":
+				sb.WriteString("\n")
+			case tag == "code":
+				sb.WriteString(preText(c))
+			case preLineTags[tag]:
+				if sb.Len() > 0 && !strings.HasSuffix(sb.String(), "\n") {
+					sb.WriteString("\n")
+				}
+				inner := preText(c)
+				sb.WriteString(inner)
+				if inner != "" && !strings.HasSuffix(inner, "\n") {
+					sb.WriteString("\n")
+				}
+			default:
+				sb.WriteString(preText(c))
+			}
+		}
+	}
+	return sb.String()
+}
+
+var preLineTags = map[string]bool{
+	"div": true, "p": true, "section": true, "article": true,
+	"li": true, "blockquote": true, "figure": true, "figcaption": true,
+	"tr": true, "td": true, "th": true, "table": true,
 }
 
 // voidTags are self-closing elements: they must never get a closing tag.
