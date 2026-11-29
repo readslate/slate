@@ -14,11 +14,9 @@ pub struct ArticleListItem {
     id: String,
     title: String,
     description: String,
-    publisher: String,
-    authors: Vec<String>,
-    published_at: Option<String>,
+    url: String,
+    created_at: String,
     reading_time: i64,
-    status: String,
 }
 
 #[derive(Serialize)]
@@ -73,22 +71,19 @@ impl Library {
     }
 
     pub fn list(&self) -> rusqlite::Result<Vec<ArticleListItem>> {
-        let mut statement = self.db.prepare(&format!(
-            "SELECT a.id, a.title, a.description, p.name, {AUTHORS},
-            a.published_at, a.reading_time_seconds, a.status FROM articles a
-            LEFT JOIN publishers p ON p.id = a.publisher_id ORDER BY a.created_at DESC, a.id DESC"
-        ))?;
+        let mut statement = self.db.prepare(
+            "SELECT id, title, description, url, created_at, reading_time_seconds
+             FROM articles ORDER BY created_at DESC, id DESC",
+        )?;
         let rows = statement.query_map([], |row| {
-            let seconds: i64 = row.get(6)?;
+            let seconds: i64 = row.get(5)?;
             Ok(ArticleListItem {
                 id: row.get(0)?,
                 title: row.get(1)?,
                 description: text(row, 2)?,
-                publisher: text(row, 3)?,
-                authors: names(row, 4)?,
-                published_at: row.get(5)?,
+                url: row.get(3)?,
+                created_at: row.get(4)?,
                 reading_time: (seconds + 59) / 60,
-                status: row.get(7)?,
             })
         })?;
         rows.collect()
@@ -300,7 +295,11 @@ mod tests {
         assert!(
             matches!(library.save("https://example.test/other", extract()), Err(error) if error == "Article already saved")
         );
-        assert_eq!(library.list().unwrap().len(), 1);
+        let items = library.list().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].url, url.as_str());
+        assert_eq!(items[0].created_at, saved.created_at);
+        assert_eq!(items[0].reading_time, 1);
         assert_eq!(
             library
                 .get(&saved.id)

@@ -16,3 +16,16 @@ export function formatReadTime(minutes: number | null | undefined): string | und
   if (minutes == null || minutes <= 0) return undefined;
   return `${minutes} min`;
 }
+
+export function formatSavedAge(iso: string, now = Date.now()): string | undefined {
+  const minutes = Math.floor((now - Date.parse(iso)) / 60_000);
+  if (!Number.isFinite(minutes)) return undefined;
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d ago`;
+  if (days < 365) return `${Math.floor(days / 7)}w ago`;
+  return `${Math.floor(days / 365)}y ago`;
+}

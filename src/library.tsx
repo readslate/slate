@@ -1,24 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { LibraryItem, type LibraryItemData } from "@/components/library-item";
+import { LibraryItem } from "@/components/library-item";
 import { AddArticleDialog } from "@/components/add-article-dialog";
 import { Sidebar } from "@/components/sidebar";
 import { appApi, errorMessage, type ArticleListItem } from "@/lib/api";
 
-function toItem(a: ArticleListItem): LibraryItemData {
-  return {
-    id: a.id,
-    title: a.title,
-    description: a.description,
-    publisher: a.publisher,
-    authors: a.authors,
-    publishedAt: a.publishedAt,
-    readingTime: a.readingTime,
-    status: a.status,
-  };
-}
-
 export default function Library() {
-  const [articles, setArticles] = useState<LibraryItemData[]>([]);
+  const [articles, setArticles] = useState<ArticleListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
@@ -27,7 +14,7 @@ export default function Library() {
     setError(null);
     try {
       const items = await appApi.listArticles();
-      setArticles(items.map(toItem));
+      setArticles(items);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -67,11 +54,11 @@ export default function Library() {
               </button>
             </div>
           ) : hasArticles ? (
-            <div>
+            <ul className="divide-y divide-border">
               {articles.map((item) => (
                 <LibraryItem key={item.id} item={item} />
               ))}
-            </div>
+            </ul>
           ) : (
             <EmptyLibrary onAddClick={() => setAddOpen(true)} />
           )}

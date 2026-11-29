@@ -2,15 +2,16 @@ export interface ArticleListItem {
   id: string;
   title: string;
   description: string;
-  publisher: string;
-  authors: string[];
-  publishedAt: string | null;
+  url: string;
+  createdAt: string;
   readingTime: number;
-  status: string;
 }
 
 export interface ArticleDTO extends Omit<ArticleListItem, "readingTime"> {
-  url: string;
+  publisher: string;
+  authors: string[];
+  publishedAt: string | null;
+  status: string;
   canonicalUrl: string;
   tags: string[];
   modifiedAt: string | null;
@@ -19,7 +20,6 @@ export interface ArticleDTO extends Omit<ArticleListItem, "readingTime"> {
   wordCount: number;
   readingTimeSeconds: number;
   language: string;
-  createdAt: string;
 }
 
 export interface ArticleDocument {
