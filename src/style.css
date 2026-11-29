@@ -122,26 +122,28 @@
 :root {
   color-scheme: light;
 
-  --background: #f8f7f4;
-  --surface: #ffffff;
-  --foreground: #292827;
-  --muted: #77736e;
-  --border: #e5e2dc;
-  --accent: #64748b;
-  --accent-soft: #e8edf3;
+  --background: #ffffff;
+  --surface: #f8f8f8;
+  --foreground: #303236;
+  --muted: #656970;
+  --border: #e5e6e8;
+  --accent: #46637f;
+  --accent-soft: #e9eff5;
+  --code-background: #f3f4f5;
 }
 
 /* Dark theme */
 .dark {
   color-scheme: dark;
 
-  --background: #202124;
-  --surface: #292a2d;
-  --foreground: #f0eee9;
-  --muted: #a7a6a3;
-  --border: #3b3c40;
-  --accent: #94a3b8;
-  --accent-soft: #343b46;
+  --background: #191a1c;
+  --surface: #202124;
+  --foreground: #dfdfe0;
+  --muted: #a7a9ae;
+  --border: #36383c;
+  --accent: #a4bdd5;
+  --accent-soft: #2e3843;
+  --code-background: #26282c;
 }
 
 @layer base {
@@ -180,14 +182,14 @@
  */
 .reader-content {
   font-family: var(--font-serif);
-  font-size: 1.125rem;
-  line-height: 1.8;
+  font-size: clamp(1.125rem, 1rem + 0.35vw, 1.25rem);
+  line-height: 1.5;
   overflow-wrap: break-word;
   padding-bottom: 6rem;
 }
 
 .reader-content p {
-  margin: 1.25rem 0;
+  margin: 1em 0;
 }
 
 .reader-content h1,
@@ -216,12 +218,14 @@
 }
 
 .reader-content a {
-  color: var(--accent);
   text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--muted);
   text-underline-offset: 3px;
 }
 .reader-content a:hover {
-  color: var(--foreground);
+  color: var(--accent);
+  text-decoration-color: currentColor;
 }
 
 .reader-content blockquote {
@@ -254,9 +258,8 @@
   overflow-x: auto;
   margin: 1.5rem 0;
   padding: 1rem 1.25rem;
-  border: 1px solid var(--border);
-  border-radius: 0.5rem;
-  background: var(--surface);
+  border-radius: 0.375rem;
+  background: var(--code-background);
   font-family: var(--font-mono);
   font-size: 0.875rem;
   line-height: 1.6;
@@ -265,10 +268,10 @@
 .reader-content code {
   font-family: var(--font-mono);
   font-size: 0.85em;
-  padding: 0.15em 0.4em;
+  padding: 0.05em 0.25em;
   border: 1px solid var(--border);
-  border-radius: 0.375rem;
-  background: var(--surface);
+  border-radius: 0.2em;
+  background: transparent;
 }
 .reader-content pre code {
   padding: 0;
