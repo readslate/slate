@@ -2,7 +2,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
-import Library from "./library";
+import Workspace from "./library";
 import Reader from "./reader";
 import "./style.css";
 
@@ -24,8 +24,10 @@ root.render(
   <React.StrictMode>
     <BrowserRouter>
       <Routes>
-        <Route path="/" element={<Library />} />
-        <Route path="/read/:id" element={<Reader />} />
+        <Route element={<Workspace />}>
+          <Route index element={null} />
+          <Route path="/read/:id" element={<Reader />} />
+        </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>

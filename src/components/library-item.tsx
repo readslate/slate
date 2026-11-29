@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { NavLink } from "react-router-dom";
 import type { ArticleListItem } from "@/lib/article";
 import { formatReadTime, formatSavedAge } from "@/lib/format";
 
@@ -19,9 +19,10 @@ export function LibraryItem({ item }: { item: ArticleListItem }) {
 
   return (
     <li>
-      <Link
+      <NavLink
+        data-article-id={item.id}
         to={`/read/${item.id}`}
-        className="block rounded-md px-3 py-4 transition-colors hover:bg-surface"
+        className="library-row block rounded-md px-3 py-4 hover:bg-surface"
       >
         <h2 className="wrap-anywhere text-base font-medium leading-snug">
           {item.title || site || "Untitled"}
@@ -32,7 +33,7 @@ export function LibraryItem({ item }: { item: ArticleListItem }) {
             {item.description}
           </p>
         )}
-      </Link>
+      </NavLink>
     </li>
   );
 }

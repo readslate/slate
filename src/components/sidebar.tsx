@@ -1,65 +1,48 @@
 import { useEffect, useState } from "react";
-import { NavLink } from "react-router-dom";
+import { Link } from "react-router-dom";
 
-// useTheme toggles the .dark class on <html>, which the declared color
-// variables in style.css respond to. Persists the choice; defaults to the
-// system preference.
-function useTheme(): [boolean, () => void] {
-  const [dark, setDark] = useState<boolean>(() => {
+const paths = {
+  library: "M4 4h3v16H4z M10 4h3v16h-3z M15 5l3-1 4 15-3 1z",
+  add: "M12 5v14 M5 12h14",
+  theme: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M12 3v18",
+  close: "M6 6l12 12 M18 6L6 18",
+  focus: "M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5",
+  restore: "M9 4v5H4 M20 9h-5V4 M15 20v-5h5 M4 15h5v5",
+};
+
+export function Icon({ name }: { name: keyof typeof paths }) {
+  return (
+    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"
+      fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <path d={paths[name]} />
+    </svg>
+  );
+}
+
+export function Sidebar({ onAddClick }: { onAddClick: () => void }) {
+  const [dark, setDark] = useState(() => {
     const saved = localStorage.getItem("theme");
-    if (saved) return saved === "dark";
-    return window.matchMedia("(prefers-color-scheme: dark)").matches;
+    return saved ? saved === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
   });
-
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
     localStorage.setItem("theme", dark ? "dark" : "light");
   }, [dark]);
+  const themeLabel = dark ? "Light mode" : "Dark mode";
 
-  return [dark, () => setDark((d) => !d)];
-}
-
-interface SidebarProps {
-  onAddClick: () => void;
-}
-
-export function Sidebar({ onAddClick }: SidebarProps) {
-  const [dark, toggleTheme] = useTheme();
   return (
-    <aside className="flex shrink-0 items-center gap-2 border-b border-border bg-surface px-3 py-3 sm:h-full sm:w-60 sm:flex-col sm:items-stretch sm:gap-6 sm:border-r sm:border-b-0 sm:px-4 sm:py-6">
-      <div className="px-2 font-serif text-xl">slate</div>
-
-      <button
-        onClick={onAddClick}
-        className="flex items-center gap-2 rounded-md bg-accent-soft px-3 py-2 text-sm font-medium text-foreground transition-colors hover:bg-foreground/10"
-      >
-        <span aria-hidden className="text-base leading-none">
-          +
-        </span>
-        Add article
+    <nav className="app-rail" aria-label="App navigation">
+      <Link to="/" aria-current="location" className="rail-button" title="Library" aria-label="Library">
+        <Icon name="library" />
+      </Link>
+      <h1 className="mobile-library-title">Library</h1>
+      <button className="rail-button" title="Add article" aria-label="Add article" onClick={onAddClick}>
+        <Icon name="add" />
       </button>
-
-      <nav className="hidden flex-col gap-1 sm:flex">
-        <NavLink
-          to="/"
-          className={({ isActive }) =>
-            `rounded-md px-3 py-2 text-sm transition-colors ${
-              isActive
-                ? "bg-foreground/5 font-medium text-foreground"
-                : "text-muted hover:text-foreground"
-            }`
-          }
-        >
-          Library
-        </NavLink>
-      </nav>
-
-      <button
-        onClick={toggleTheme}
-        className="ml-auto rounded-md sm:mt-auto sm:ml-0 px-3 py-2 text-left text-sm text-muted transition-colors hover:text-foreground"
-      >
-        {dark ? "Light mode" : "Dark mode"}
+      <button className="rail-button theme-toggle" title={themeLabel} aria-label={themeLabel}
+        onClick={() => setDark(!dark)}>
+        <Icon name="theme" />
       </button>
-    </aside>
+    </nav>
   );
 }

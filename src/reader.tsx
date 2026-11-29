@@ -3,23 +3,14 @@ import { DocumentView } from "@/components/document-view";
 import { appApi, errorMessage, type ArticleDTO } from "@/lib/api";
 import { formatDate, formatReadTime } from "@/lib/format";
 import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 
 // Reader view: loads a single article by id and renders its metadata plus the
 // structured document, falling back to the legacy sanitized HTML.
 export default function Reader() {
   const { id } = useParams<{ id: string }>();
 
-  if (!id) {
-    return (
-      <main className="mx-auto max-w-prose px-6 py-16">
-        <BackLink />
-        <p className="mt-8 text-sm text-muted">No article specified.</p>
-      </main>
-    );
-  }
-
-  return <ReaderPage articleId={id} />;
+  return id ? <ReaderPage key={id} articleId={id} /> : null;
 }
 
 function ReaderPage({ articleId }: { articleId: string }) {
@@ -56,20 +47,19 @@ function ReaderPage({ articleId }: { articleId: string }) {
 
   if (loading) {
     return (
-      <main className="mx-auto max-w-prose px-6 py-16">
+      <div className="reader-page">
         <p className="text-sm text-muted">Loading article…</p>
-      </main>
+      </div>
     );
   }
 
   if (error || !article) {
     return (
-      <main className="mx-auto max-w-prose px-6 py-16">
-        <BackLink />
+      <div className="reader-page">
         <p className="mt-8 text-sm text-muted">
           {error ?? "Article not found."}
         </p>
-      </main>
+      </div>
     );
   }
 
@@ -91,10 +81,8 @@ function ArticleView({ article }: { article: ArticleDTO }) {
   const original = article.canonicalUrl || article.url;
 
   return (
-    <main className="mx-auto max-w-3xl px-6 py-12 sm:py-16 overflow-auto">
-      <BackLink />
-
-      <header className="mt-8 border-b border-border pb-8">
+    <article className="reader-page">
+      <header className="border-b border-border pb-8">
         <h1 className="font-serif text-4xl font-semibold leading-tight tracking-tight">
           {article.title || "Untitled"}
         </h1>
@@ -103,13 +91,13 @@ function ArticleView({ article }: { article: ArticleDTO }) {
             {article.description}
           </p>
         )}
-        {meta && <p className="mt-4 text-sm text-muted">{meta}</p>}
+        {meta && <p className="mt-4 font-sans text-sm text-muted">{meta}</p>}
         {original && (
           <a
             href={original}
             target="_blank"
             rel="noreferrer"
-            className="mt-2 inline-block text-sm text-muted underline underline-offset-4 hover:text-foreground"
+            className="mt-2 inline-block font-sans text-sm text-muted underline underline-offset-4 hover:text-foreground"
           >
             View original ↗
           </a>
@@ -121,18 +109,6 @@ function ArticleView({ article }: { article: ArticleDTO }) {
       ) : (
         <ArticleContent html={article.contentHtml} />
       )}
-    </main>
-  );
-}
-
-function BackLink() {
-  return (
-    <Link
-      to="/"
-      className="text-sm text-muted hover:text-foreground"
-      aria-label="Back to library"
-    >
-      ← Library
-    </Link>
+    </article>
   );
 }
