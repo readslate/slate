@@ -31,36 +31,31 @@ There are still plenty of edge cases in the extraction pipeline, and the UI is c
 
 ## Development
 
-Requirements: Go 1.26+, pnpm, the Wails v3 CLI, and the platform dependencies reported by `wails3 doctor` (on Linux: GTK4 and WebKitGTK 6.0).
+The React UI lives in `src/` and the Tauri and Rust app lives in `src-tauri/`. Install Rust, pnpm, and the [Tauri platform prerequisites](https://v2.tauri.app/start/prerequisites/). On Linux, Tauri uses GTK 3 and WebKitGTK 4.1.
 
-Run the app in development mode:
-
-```sh
-wails3 task dev
-```
-
-Build a production binary into `bin/`:
+From the repository root:
 
 ```sh
-wails3 task build
+pnpm install --frozen-lockfile
+pnpm exec tauri dev
+pnpm exec tauri build
+pnpm run build
+cargo test --manifest-path src-tauri/Cargo.toml --locked
 ```
 
-Create a platform package:
+Desktop Tauri uses the existing `slate/slate.db` in the OS configuration directory. Set `SLATE_DB_PATH` to a temporary database or a consistent SQLite backup when comparing builds. Android uses SQLite in the app's private storage.
+
+### Android
+
+After installing Android Studio, open its SDK Manager and install an Android SDK Platform, Platform-Tools, Build-Tools, Command-line Tools, and NDK (Side by side). Accept the SDK licenses when prompted. Set `JAVA_HOME` to Android Studio's bundled JDK, `ANDROID_HOME` to the SDK location shown in SDK Manager, and `NDK_HOME` to the installed version under `$ANDROID_HOME/ndk`. Add `$ANDROID_HOME/platform-tools` to `PATH`. See the [Tauri Android prerequisites](https://v2.tauri.app/start/prerequisites/#android).
+
+Enable USB debugging on the phone, connect it, and approve the device prompt. Verify it appears as `device` in `adb devices`. From the repository root:
 
 ```sh
-wails3 task package
+pnpm exec tauri android init
+pnpm exec tauri android run
 ```
 
-Run the Go tests:
+Initialize the Android project once per checkout when `src-tauri/gen/android` is absent. For live reload use `pnpm exec tauri android dev`. To produce a standalone debug APK use `pnpm exec tauri android build --debug --apk`.
 
-```sh
-go test ./...
-```
-
-After changing exported methods on `App`, regenerate the TypeScript bindings:
-
-```sh
-wails3 generate bindings -ts -i -clean=true
-```
-
-The generated bindings live in `frontend/bindings/`.
+To test the bundled app, save an article by URL, open it, force-stop Slate, enable airplane mode, and reopen the article. The phone starts with its own empty library.

@@ -1,0 +1,115 @@
+mod document;
+mod extract;
+mod library;
+
+use library::{Article, ArticleListItem, Library};
+use std::sync::Mutex;
+use tauri::{Manager, State};
+use tauri_plugin_opener::OpenerExt;
+use url::Url;
+
+struct AppState {
+    client: reqwest::Client,
+    library: Mutex<Library>,
+}
+
+impl AppState {
+    fn with_library<T>(
+        &self,
+        operation: impl FnOnce(&mut Library) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut library = self.library.lock().map_err(|_| "Library is unavailable")?;
+        operation(&mut library)
+    }
+}
+
+#[tauri::command]
+async fn list_articles(state: State<'_, AppState>) -> Result<Vec<ArticleListItem>, String> {
+    state.with_library(|library| library.list().map_err(library::sql_error))
+}
+
+#[tauri::command]
+async fn get_article(id: String, state: State<'_, AppState>) -> Result<Article, String> {
+    state.with_library(|library| {
+        library
+            .get(&id)
+            .map_err(library::sql_error)?
+            .ok_or_else(|| "Article was not found".into())
+    })
+}
+
+#[tauri::command]
+async fn save_article(url: String, state: State<'_, AppState>) -> Result<Article, String> {
+    let url = url.trim();
+    let parsed = url
+        .split_once("://")
+        .and_then(|(_, authority)| (!authority.starts_with('/')).then_some(()))
+        .and_then(|()| Url::parse(url).ok())
+        .filter(|parsed| document::safe_url(parsed, false))
+        .ok_or("Enter a full URL starting with http:// or https://")?;
+    if state.with_library(|library| library.contains(url).map_err(library::sql_error))? {
+        return Err("Article already saved".into());
+    }
+    let (body, final_url) = extract::fetch(&state.client, parsed).await?;
+    let extracted =
+        tauri::async_runtime::spawn_blocking(move || extract::article(&body, &final_url))
+            .await
+            .map_err(|error| format!("Extract article: {error}"))??;
+    state.with_library(|library| library.save(url, extracted))
+}
+
+#[tauri::command]
+fn open_article_link(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    let parsed = Url::parse(&url)
+        .ok()
+        .filter(|url| document::safe_url(url, true))
+        .ok_or("Unsupported link")?;
+    app.opener()
+        .open_url(parsed.as_str(), None::<&str>)
+        .map_err(|error| error.to_string())
+}
+
+fn local_navigation(url: &Url, dev_url: Option<&Url>) -> bool {
+    let local = matches!(
+        (url.scheme(), url.host_str()),
+        ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost"))
+    );
+    local || dev_url.is_some_and(|dev| url.origin() == dev.origin())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let path = if cfg!(mobile) {
+                app.path().app_data_dir()?.join("slate.db")
+            } else if let Some(path) = std::env::var_os("SLATE_DB_PATH") {
+                path.into()
+            } else {
+                app.path().config_dir()?.join("slate").join("slate.db")
+            };
+            app.manage(AppState {
+                client: extract::client()?,
+                library: Mutex::new(Library::open(&path)?),
+            });
+            let dev_url = if cfg!(debug_assertions) {
+                app.config().build.dev_url.clone()
+            } else {
+                None
+            };
+            tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                .on_navigation(move |url| local_navigation(url, dev_url.as_ref()))
+                .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+                .build()?;
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            list_articles,
+            get_article,
+            save_article,
+            open_article_link
+        ])
+        .run(tauri::generate_context!())
+        .expect("failed to start Slate");
+}

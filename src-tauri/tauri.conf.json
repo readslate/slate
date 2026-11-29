@@ -1,0 +1,18 @@
+{
+  "productName": "Slate",
+  "version": "0.1.0",
+  "identifier": "me.talim.slate",
+  "build": {
+    "beforeDevCommand": "pnpm run dev",
+    "beforeBuildCommand": "pnpm run build",
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [{ "title": "Slate", "create": false, "width": 1100, "height": 760 }],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' http: https:; font-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-src 'none'; base-uri 'none'"
+    }
+  },
+  "bundle": { "active": true, "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"] }
+}
