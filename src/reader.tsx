@@ -1,9 +1,9 @@
 import { ArticleContent } from "@/components/article-content";
-import { DocumentView } from "@/components/document-view";
+import { HighlightReader } from "@/components/highlight-reader";
 import { appApi, errorMessage, type ArticleDTO } from "@/lib/api";
 import { formatDate, formatReadTime } from "@/lib/format";
-import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useEffect, useState, useRef, type ReactNode } from "react";
+import { useOutletContext, useParams } from "react-router-dom";
 
 // Reader view: loads a single article by id and renders its metadata plus the
 // structured document, falling back to the legacy sanitized HTML.
@@ -15,6 +15,8 @@ export default function Reader() {
 
 function ReaderPage({ articleId }: { articleId: string }) {
   const [article, setArticle] = useState<ArticleDTO | null>(null);
+  const [panel, setPanel] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -45,28 +47,43 @@ function ReaderPage({ articleId }: { articleId: string }) {
     };
   }, [articleId]);
 
-  if (loading) {
-    return (
-      <div className="reader-page">
-        <p className="text-sm text-muted">Loading article…</p>
-      </div>
-    );
+  const controls = useOutletContext<ReactNode>();
+  function closePanel() {
+    setPanel(false);
+    toggle.current?.focus();
   }
 
-  if (error || !article) {
-    return (
-      <div className="reader-page">
-        <p className="mt-8 text-sm text-muted">
-          {error ?? "Article not found."}
-        </p>
-      </div>
-    );
-  }
-
-  return <ArticleView article={article} />;
+  return (
+    <>
+      <header className="reader-toolbar">
+        {controls}
+        {article?.document && (
+          <button ref={toggle} className="toolbar-button ml-auto" aria-expanded={panel}
+            onClick={() => setPanel(!panel)}>Highlights</button>
+        )}
+      </header>
+      {article?.document ? (
+        <HighlightReader articleId={articleId} document={article.document} panel={panel} closePanel={closePanel}
+          header={<ArticleHeader article={article} />} />
+      ) : (
+        <div className="reader-scroll" tabIndex={0} role="region" aria-label="Article">
+          {article ? (
+            <article className="reader-page">
+              <ArticleHeader article={article} />
+              <ArticleContent html={article.contentHtml} />
+            </article>
+          ) : (
+            <div className="reader-page text-sm text-muted">
+              {loading ? "Loading article…" : error ?? "Article not found."}
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
 }
 
-function ArticleView({ article }: { article: ArticleDTO }) {
+function ArticleHeader({ article }: { article: ArticleDTO }) {
   const authors = article.authors?.length
     ? article.authors.join(", ")
     : undefined;
@@ -81,34 +98,26 @@ function ArticleView({ article }: { article: ArticleDTO }) {
   const original = article.canonicalUrl || article.url;
 
   return (
-    <article className="reader-page">
-      <header className="border-b border-border pb-8">
-        <h1 className="font-serif text-4xl font-semibold leading-tight tracking-tight">
-          {article.title || "Untitled"}
-        </h1>
-        {article.description && (
-          <p className="mt-4 font-serif text-lg italic text-muted">
-            {article.description}
-          </p>
-        )}
-        {meta && <p className="mt-4 font-sans text-sm text-muted">{meta}</p>}
-        {original && (
-          <a
-            href={original}
-            target="_blank"
-            rel="noreferrer"
-            className="mt-2 inline-block font-sans text-sm text-muted underline underline-offset-4 hover:text-foreground"
-          >
-            View original ↗
-          </a>
-        )}
-      </header>
-
-      {article.document ? (
-        <DocumentView document={article.document} />
-      ) : (
-        <ArticleContent html={article.contentHtml} />
+    <header className="border-b border-border pb-8">
+      <h1 className="font-serif text-4xl font-semibold leading-tight tracking-tight">
+        {article.title || "Untitled"}
+      </h1>
+      {article.description && (
+        <p className="mt-4 font-serif text-lg italic text-muted">
+          {article.description}
+        </p>
       )}
-    </article>
+      {meta && <p className="mt-4 font-sans text-sm text-muted">{meta}</p>}
+      {original && (
+        <a
+          href={original}
+          target="_blank"
+          rel="noreferrer"
+          className="mt-2 inline-block font-sans text-sm text-muted underline underline-offset-4 hover:text-foreground"
+        >
+          View original ↗
+        </a>
+      )}
+    </header>
   );
 }

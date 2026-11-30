@@ -56,15 +56,14 @@ CREATE TABLE IF NOT EXISTS article_tags (
   PRIMARY KEY (article_id, tag_id)
 );
 
-CREATE TABLE IF NOT EXISTS highlights (
-  id TEXT PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS article_highlights (
+  id TEXT PRIMARY KEY NOT NULL,
   article_id TEXT NOT NULL REFERENCES articles (id) ON DELETE CASCADE,
+  start_block_id TEXT NOT NULL,
+  start_offset_utf16 INTEGER NOT NULL CHECK (start_offset_utf16 >= 0),
+  end_block_id TEXT NOT NULL,
+  end_offset_utf16 INTEGER NOT NULL CHECK (end_offset_utf16 >= 0),
   selected_text TEXT NOT NULL,
-  prefix TEXT,
-  suffix TEXT,
-  start_offset INTEGER,
-  end_offset INTEGER,
-  note TEXT,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  UNIQUE (article_id, start_block_id, start_offset_utf16, end_block_id, end_offset_utf16)
 );

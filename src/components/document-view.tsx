@@ -1,9 +1,29 @@
-import type { ArticleDocument, DocumentBlock, DocumentInline } from "@/lib/article";
-import { Fragment, type ReactNode } from "react";
+import type { ArticleDocument, DocumentBlock, Highlight } from "@/lib/article";
+import { createContext, Fragment, useContext, useMemo, type ReactNode } from "react";
+
+interface TextMark {
+  id: string;
+  start: number;
+  end: number;
+}
+
+const Marks = createContext(new Map<string, TextMark[]>());
 
 // DocumentView renders the application-owned article document. Every value is
 // rendered as React text or a known element; no source HTML is injected.
-export function DocumentView({ document }: { document: ArticleDocument }) {
+export function DocumentView({ document, highlights }: { document: ArticleDocument; highlights: Highlight[] }) {
+  const marks = useMemo(() => {
+    const byBlock = new Map<string, TextMark[]>();
+    for (const { id, spans } of highlights) {
+      for (const span of spans) {
+        const entries = byBlock.get(span.blockId) ?? [];
+        entries.push({ id, start: span.start, end: span.end });
+        byBlock.set(span.blockId, entries);
+      }
+    }
+    for (const entries of byBlock.values()) entries.sort((a, b) => a.start - b.start);
+    return byBlock;
+  }, [highlights]);
   if (!document.blocks?.length) {
     return (
       <p className="text-sm text-muted">
@@ -13,22 +33,24 @@ export function DocumentView({ document }: { document: ArticleDocument }) {
   }
 
   return (
-    <div className="reader-content">
-      {document.blocks.map((block) => (
-        <BlockView key={block.id} block={block} />
-      ))}
-    </div>
+    <Marks.Provider value={marks}>
+      <div className="reader-content">
+        {document.blocks.map((block) => (
+          <BlockView key={block.id} block={block} />
+        ))}
+      </div>
+    </Marks.Provider>
   );
 }
 
 function BlockView({ block }: { block: DocumentBlock }) {
   switch (block.type) {
     case "paragraph":
-      return <p>{renderInlines(block.inlines)}</p>;
+      return <p><BlockText block={block} /></p>;
 
     case "heading":
       return (
-        <Heading level={block.level}>{renderInlines(block.inlines)}</Heading>
+        <Heading level={block.level}><BlockText block={block} /></Heading>
       );
 
     case "quote":
@@ -42,7 +64,7 @@ function BlockView({ block }: { block: DocumentBlock }) {
     case "list_item":
       return (
         <li>
-          {renderInlines(block.inlines)}
+          <BlockText block={block} />
           {renderBlocks(block.children)}
         </li>
       );
@@ -55,7 +77,7 @@ function BlockView({ block }: { block: DocumentBlock }) {
               block.language ? `language-${block.language}` : undefined
             }
           >
-            {block.text}
+            <BlockText block={block} />
           </code>
         </pre>
       );
@@ -77,7 +99,7 @@ function BlockView({ block }: { block: DocumentBlock }) {
       return <tr>{renderBlocks(block.children)}</tr>;
 
     case "table_cell": {
-      const content = renderInlines(block.inlines);
+      const content = <BlockText block={block} />;
       const spans = {
         colSpan: block.colSpan ?? 1,
         rowSpan: block.rowSpan ?? 1,
@@ -110,7 +132,7 @@ function ImageView({ block }: { block: DocumentBlock }) {
     return null;
   }
   const caption = block.text
-    ? (renderInlines(block.inlines) ?? block.text)
+    ? <BlockText block={block} />
     : null;
   return (
     <figure>
@@ -127,43 +149,41 @@ function renderBlocks(blocks: DocumentBlock["children"]): ReactNode {
   return blocks.map((block) => <BlockView key={block.id} block={block} />);
 }
 
-function renderInlines(inlines: DocumentBlock["inlines"]): ReactNode {
-  if (!inlines?.length) {
-    return null;
+function markedText(text: string, offset: number, marks: TextMark[]): ReactNode {
+  if (!marks.length) return text;
+  const pieces: ReactNode[] = [];
+  let cursor = 0;
+  for (const mark of marks) {
+    const start = Math.max(0, mark.start - offset);
+    const end = Math.min(text.length, mark.end - offset);
+    if (start >= end) continue;
+    pieces.push(text.slice(cursor, start));
+    pieces.push(<mark key={mark.id} tabIndex={-1} data-highlight-id={mark.id}>{text.slice(start, end)}</mark>);
+    cursor = end;
   }
-  return inlines.map((inline, index) => renderInline(inline, index));
+  pieces.push(text.slice(cursor));
+  return pieces;
 }
 
-function renderInline(inline: DocumentInline, key: number): ReactNode {
-  switch (inline.type) {
-    case "text":
-      return (
-        <Fragment key={key}>
-          {applyMarks(inline.text ?? "", inline.marks)}
-        </Fragment>
-      );
-
-    case "link": {
-      const content = applyMarks(inline.text ?? "", inline.marks);
-      if (!inline.href) {
-        return <Fragment key={key}>{content}</Fragment>;
-      }
-      return (
-        <a key={key} href={inline.href}>
-          {content}
-        </a>
-      );
-    }
-
-    case "break":
+function BlockText({ block }: { block: DocumentBlock }) {
+  const marks = useContext(Marks).get(block.id) ?? [];
+  let offset = 0;
+  const content = block.inlines?.length ? block.inlines.map((inline, key) => {
+    if (inline.type === "break") {
+      offset++;
       return <br key={key} />;
-
-    default:
-      return <Fragment key={key}>{inline.text}</Fragment>;
-  }
+    }
+    const text = inline.text ?? "";
+    const content = applyMarks(markedText(text, offset, marks), inline.marks);
+    offset += text.length;
+    return inline.type === "link" && inline.href
+      ? <a key={key} href={inline.href}>{content}</a>
+      : <Fragment key={key}>{content}</Fragment>;
+  }) : markedText(block.text ?? "", 0, marks);
+  return <span data-text-block={block.id}>{content}</span>;
 }
 
-function applyMarks(text: string, marks?: string[] | null): ReactNode {
+function applyMarks(text: ReactNode, marks?: string[] | null): ReactNode {
   let content: ReactNode = text;
   if (marks?.includes("code")) {
     content = <code>{content}</code>;

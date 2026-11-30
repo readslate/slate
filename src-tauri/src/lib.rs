@@ -2,6 +2,7 @@ mod document;
 mod extract;
 mod library;
 
+use library::highlights::{Endpoint, Highlight};
 use library::{Article, ArticleListItem, Library};
 use std::sync::Mutex;
 use tauri::{Manager, State};
@@ -21,6 +22,33 @@ impl AppState {
         let mut library = self.library.lock().map_err(|_| "Library is unavailable")?;
         operation(&mut library)
     }
+}
+
+#[tauri::command]
+async fn list_highlights(
+    article_id: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<Highlight>, String> {
+    state.with_library(|library| library.highlights(&article_id))
+}
+
+#[tauri::command]
+async fn create_highlight(
+    article_id: String,
+    start: Endpoint,
+    end: Endpoint,
+    state: State<'_, AppState>,
+) -> Result<Highlight, String> {
+    state.with_library(|library| library.create_highlight(&article_id, start, end))
+}
+
+#[tauri::command]
+async fn delete_highlight(
+    article_id: String,
+    highlight_id: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state.with_library(|library| library.delete_highlight(&article_id, &highlight_id))
 }
 
 #[tauri::command]
@@ -105,6 +133,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            list_highlights,
+            create_highlight,
+            delete_highlight,
             list_articles,
             get_article,
             save_article,

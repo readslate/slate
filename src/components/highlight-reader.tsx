@@ -1,0 +1,265 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { DocumentView } from "./document-view";
+import { Icon } from "./sidebar";
+import { appApi, errorMessage } from "@/lib/api";
+import type { ArticleDocument, Highlight } from "@/lib/article";
+import { selectedPassage, type Passage } from "@/lib/selection";
+
+interface Props {
+  articleId: string;
+  document: ArticleDocument;
+  panel: boolean;
+  closePanel: () => void;
+  header: ReactNode;
+}
+
+interface HighlightMenu {
+  id: string;
+  mark: HTMLElement;
+  x: number;
+  y: number;
+}
+
+export function HighlightReader({ articleId, document: article, panel, closePanel, header }: Props) {
+  const body = useRef<HTMLDivElement>(null);
+  const action = useRef<HTMLButtonElement>(null);
+  const trash = useRef<HTMLButtonElement>(null);
+  const panelClose = useRef<HTMLButtonElement>(null);
+  const [items, setItems] = useState<Highlight[]>([]);
+  const lastLoad = useRef(0);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [listError, setListError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [removeError, setRemoveError] = useState("");
+  const [passage, setPassage] = useState<Passage | null>(null);
+  const [menu, setMenu] = useState<HighlightMenu | null>(null);
+
+  const reload = useCallback(async () => {
+    const request = ++lastLoad.current;
+    setLoading(true);
+    setListError("");
+    try {
+      const highlights = await appApi.listHighlights(articleId);
+      if (request === lastLoad.current) setItems(highlights);
+    } catch (err) {
+      if (request === lastLoad.current) setListError(errorMessage(err));
+    } finally {
+      if (request === lastLoad.current) setLoading(false);
+    }
+  }, [articleId]);
+  useEffect(() => {
+    void reload();
+    return () => { lastLoad.current++; };
+  }, [reload]);
+
+  useEffect(() => {
+    let dragging = false;
+    const readSelection = () => {
+      if (menu || busy || dragging || !body.current || (action.current && document.activeElement === action.current)) return;
+      setPassage(selectedPassage(body.current));
+    };
+    const down = (event: PointerEvent) => {
+      dragging = body.current?.contains(event.target as Node) ?? false;
+      if (dragging) setActionError("");
+    };
+    const up = () => { dragging = false; readSelection(); };
+    const key = (event: KeyboardEvent) => {
+      const button = action.current;
+      if (event.key !== "Tab" || event.shiftKey || !button || button.hidden || button.disabled) return;
+      const active = document.activeElement;
+      const reader = body.current?.closest(".reader-scroll");
+      if (active !== button && (active === document.body || reader?.contains(active))) {
+        event.preventDefault();
+        button.focus({ preventScroll: true });
+      }
+    };
+    document.addEventListener("selectionchange", readSelection);
+    document.addEventListener("pointerdown", down);
+    document.addEventListener("pointerup", up);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("selectionchange", readSelection);
+      document.removeEventListener("pointerdown", down);
+      document.removeEventListener("pointerup", up);
+      document.removeEventListener("keydown", key);
+    };
+  }, [busy, menu]);
+
+  useEffect(() => {
+    if (!menu) return;
+    trash.current?.focus({ preventScroll: true });
+    const dismiss = () => setMenu(null);
+    const outside = (event: PointerEvent) => {
+      if (!trash.current?.contains(event.target as Node)) dismiss();
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      dismiss();
+      menu.mark.focus({ preventScroll: true });
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape, true);
+    window.addEventListener("scroll", dismiss, true);
+    window.addEventListener("resize", dismiss);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape, true);
+      window.removeEventListener("scroll", dismiss, true);
+      window.removeEventListener("resize", dismiss);
+    };
+  }, [menu]);
+
+  useLayoutEffect(() => {
+    if (!passage) return;
+    const position = () => {
+      const button = action.current;
+      const viewport = body.current?.closest(".reader-scroll")?.getBoundingClientRect();
+      if (!button || !viewport) return;
+      const rect = passage.range.getBoundingClientRect();
+      button.hidden = rect.bottom < viewport.top || rect.top > viewport.bottom;
+      button.style.top = Math.max(viewport.top, Math.min(viewport.bottom - button.offsetHeight, rect.top - button.offsetHeight - 4)) + "px";
+      button.style.left = Math.max(viewport.left, Math.min(viewport.right - button.offsetWidth, rect.left)) + "px";
+    };
+    position();
+    window.addEventListener("scroll", position, true);
+    window.addEventListener("resize", position);
+    return () => {
+      window.removeEventListener("scroll", position, true);
+      window.removeEventListener("resize", position);
+    };
+  }, [passage, panel]);
+
+  useLayoutEffect(() => {
+    if (actionError && passage && !busy) {
+      const selection = window.getSelection();
+      if (selection?.isCollapsed) {
+        selection.removeAllRanges();
+        selection.addRange(passage.range.cloneRange());
+      }
+    }
+  }, [actionError, busy, passage]);
+
+  useEffect(() => { if (panel) panelClose.current?.focus(); }, [panel]);
+
+  async function save() {
+    if (!passage || busy) return;
+    setBusy(true);
+    setActionError("");
+    try {
+      const saved = await appApi.createHighlight(articleId, passage.start, passage.end);
+      if (!body.current) return;
+      setItems(current => [...current.filter(h => h.id !== saved.id), saved]);
+      window.getSelection()?.removeAllRanges();
+      setPassage(null);
+      await reload();
+    } catch (err) {
+      if (!body.current) return;
+      setActionError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function openHighlightMenu(event: MouseEvent<HTMLDivElement>) {
+    if (!(event.target instanceof Element)) return;
+    const mark = event.target.closest<HTMLElement>("mark[data-highlight-id]");
+    const id = mark?.dataset.highlightId;
+    if (!mark || !id) return;
+    event.preventDefault();
+    if (busy || loading) return;
+
+    const rect = mark.getBoundingClientRect();
+    const keyboard = event.clientX === 0 && event.clientY === 0;
+    setPassage(null);
+    setActionError("");
+    window.getSelection()?.removeAllRanges();
+    setMenu({ id, mark, x: keyboard ? rect.left : event.clientX, y: keyboard ? rect.top : event.clientY });
+  }
+
+  async function remove(id: string, inline = false) {
+    if (busy || loading) return;
+    setBusy(true);
+    const setError = inline ? setActionError : setRemoveError;
+    setError("");
+    try {
+      await appApi.deleteHighlight(articleId, id);
+      if (inline && document.activeElement === trash.current) {
+        body.current?.closest<HTMLElement>(".reader-scroll")?.focus({ preventScroll: true });
+      }
+      setMenu(current => current?.id === id ? null : current);
+      setItems(current => current.filter(h => h.id !== id));
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function jump(id: string) {
+    const mark = body.current?.querySelector<HTMLElement>(`[data-highlight-id="${CSS.escape(id)}"]`);
+    if (window.matchMedia("(width < 960px)").matches) closePanel();
+    mark?.scrollIntoView({ block: "center" });
+    mark?.focus({ preventScroll: true });
+  }
+
+  return (
+    <div className="highlight-layout">
+      <div className="reader-scroll" tabIndex={0} role="region" aria-label="Article">
+        <article className="reader-page">
+          {header}
+          <div ref={body} onContextMenu={openHighlightMenu}>
+            <DocumentView document={article} highlights={items} />
+          </div>
+        </article>
+        {passage && (
+          <button ref={action} className="highlight-action" disabled={busy || loading}
+            onMouseDown={event => event.preventDefault()} onClick={save}>
+            {busy ? "Saving…" : "Highlight"}
+          </button>
+        )}
+        {menu && (
+          <button ref={trash} type="button" className="highlight-action highlight-trash"
+            aria-label="Delete highlight" title="Delete highlight" aria-disabled={busy}
+            style={{
+              left: `clamp(4px, ${menu.x}px, calc(100vw - 40px))`,
+              top: `clamp(4px, ${menu.y >= 40 ? menu.y - 40 : menu.y + 4}px, calc(100dvh - 40px))`,
+            }}
+            onClick={() => remove(menu.id, true)}>
+            <Icon name="trash" />
+          </button>
+        )}
+        {actionError && <p className="highlight-feedback" role="alert">{actionError}</p>}
+      </div>
+      {panel && (
+        <aside className="highlight-panel" aria-label="Article highlights"
+          onKeyDown={event => { if (event.key === "Escape") closePanel(); }}>
+          <header className="library-heading">
+            <h2>Highlights</h2>
+            <button ref={panelClose} className="toolbar-button ml-auto" onClick={closePanel}
+              aria-label="Close highlights">×</button>
+          </header>
+          <div className="overflow-y-auto p-4">
+            {listError ? (
+              <div role="alert">{listError} <button className="toolbar-button" onClick={reload}>Retry</button></div>
+            ) : loading ? <p>Loading…</p> : !items.length ? <p>No highlights yet.</p> : null}
+            {removeError && <p role="alert">{removeError}</p>}
+            <ul className="divide-y divide-border">
+              {items.map(item => (
+                <li key={item.id} className="py-3">
+                  <button className="highlight-quote" disabled={!item.spans.length}
+                    onClick={() => jump(item.id)}>{item.selectedText}</button>
+                  {!item.spans.length && <p>Passage unavailable</p>}
+                  <button className="toolbar-button" disabled={busy || loading} onClick={() => remove(item.id)}>
+                    Remove highlight
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </aside>
+      )}
+    </div>
+  );
+}

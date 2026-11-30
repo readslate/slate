@@ -36,7 +36,7 @@ Keyboard-centric navigation is an important UX direction, but individual shortcu
 
 ## Current Baseline
 
-Users can save articles from URLs and read them from a local SQLite library. The Tauri backend reads the existing SQLite schema and versioned article document format. The React reader renders structured blocks and retains a sanitized HTML fallback for older saved articles. Highlighting has yet to be implemented.
+Users can save articles from URLs and read them from a local SQLite library. The Tauri backend reads the existing SQLite schema and versioned article document format. The React reader renders structured blocks and retains a sanitized HTML fallback for older saved articles. Readers can save, revisit, and remove passage highlights in structured articles.
 
 Update this section when the baseline materially changes.
 
@@ -66,7 +66,7 @@ When working on this area:
 - Treat fetched page content as untrusted input. Prefer rendering structured text and known node types over injecting arbitrary source HTML. Any unavoidable HTML rendering must have a clearly justified and verified sanitization boundary.
 - Avoid building a browser engine or attempting to support every possible HTML element. Solve observed article-reading cases and extend the model when real content requires it.
 
-Highlighting is a core product goal but is not implemented in the current baseline. Do not prematurely build the highlighting feature while working on unrelated tasks. However, do not choose a document representation that makes reliable highlighting needlessly difficult. Before implementing the model, consider how future highlights will refer to text across document blocks and how those references survive saving and reopening. Do not assume rendered DOM node offsets are a durable storage format. Any persisted text-position convention must be explicit, deterministic, and account for Unicode and frontend/backend string-index differences. Settle those details through the architect workflow before committing to a data contract.
+Highlights refer to saved block IDs and half-open UTF-16 offsets within each block’s own text. Preserve those references when changing the document model. Do not assume rendered DOM node offsets are a durable storage format. Any persisted text-position convention must be explicit, deterministic, and account for Unicode and frontend/backend string-index differences. Settle those details through the architect workflow before committing to a data contract.
 
 Do not invent a final document schema from these instructions alone. Inspect the actual code and representative problematic pages, then propose the smallest model that meets the product needs.
 
