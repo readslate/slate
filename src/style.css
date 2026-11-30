@@ -129,6 +129,7 @@
   --border: #e5e6e8;
   --accent: #46637f;
   --accent-soft: #e9eff5;
+  --selection: #b5d6ff;
   --code-background: #f3f4f5;
 }
 
@@ -143,6 +144,7 @@
   --border: #36383c;
   --accent: #a4bdd5;
   --accent-soft: #2e3843;
+  --selection: #345e94;
   --code-background: #26282c;
 }
 
@@ -168,7 +170,7 @@
   }
 
   ::selection {
-    background: var(--accent-soft);
+    background-color: var(--selection);
     color: var(--foreground);
   }
 }

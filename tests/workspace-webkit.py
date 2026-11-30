@@ -104,6 +104,15 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   link(20).click();
   await wait(() => find('article pre'));
   await document.fonts.ready;
+  const prose = find('.reader-content p');
+  const selection = getSelection();
+  selection.selectAllChildren(prose);
+  const selectionColor = getComputedStyle(prose, '::selection').backgroundColor;
+  const dark = document.documentElement.classList.contains('dark');
+  check(selection.toString().trim() === paragraph.trim(), 'Article paragraph is selected');
+  check(selectionColor === (dark ? 'rgb(52, 94, 148)' : 'rgb(181, 214, 255)'),
+        'Article selection uses its theme blue');
+  selection.removeAllRanges();
   const scroll = find('.reader-scroll');
   check(libraryLink.getAttribute('aria-current') === 'location' && link(20).getAttribute('aria-current') === 'page',
         'Library and selected article are both current');
