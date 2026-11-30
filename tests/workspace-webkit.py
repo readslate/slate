@@ -44,6 +44,7 @@ blocks.push({id: 'code', type:'code', text: 'long_expression'.repeat(60)});
 blocks[1].inlines = [{type:'text',text:'😀é',marks:['bold']},{type:'break'},{type:'link',text:'repeat',href:'https://example.test'}];
 let savedHighlight;
 let failSave = true;
+let failDelete = true;
 let listState = 'error';
 window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   if (cmd === 'list_articles') {
@@ -67,6 +68,7 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   }
   if (cmd === 'delete_highlight') {
     if (args.highlightId !== 'mark' || args.articleId !== '20') throw 'Unexpected deletion';
+    if (failDelete) { failDelete = false; throw 'Could not delete. Try again.'; }
     savedHighlight = null;
     return;
   }
@@ -82,7 +84,7 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   const wait = async predicate => {
     const deadline = performance.now() + 4000;
     while (!predicate()) {
-      if (performance.now() > deadline) throw Error('Timed out waiting for ' + predicate.toString());
+      if (performance.now() > deadline) throw Error('Timed out waiting for ' + predicate.toString() + ' at ' + innerWidth);
       await frame();
     }
   };
@@ -137,9 +139,11 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   check(selectionColor === (dark ? 'rgb(52, 94, 148)' : 'rgb(181, 214, 255)'),
         'Article selection uses its theme blue');
   selection.removeAllRanges();
+  await frame();
   const anchor = find('[data-text-block="1"] a');
   anchor.scrollIntoView({block:'center'});
   find('.reader-scroll').focus({preventScroll:true});
+  await frame();
   selection.setBaseAndExtent(find('[data-text-block="2"]').firstChild, 1, anchor.firstChild, 0);
   await wait(() => button('Highlight') && !button('Highlight').disabled);
   button('Highlight').click();
@@ -155,6 +159,26 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   await wait(() => !close());
   link(20).click();
   await wait(() => find('article a mark'));
+  const mark = find('article mark');
+  mark.scrollIntoView({block:'center'});
+  await frame();
+  selection.selectAllChildren(mark);
+  await frame();
+  check(!button('Highlight') && !find('.highlight-trash'), 'Selecting marked text shows no action');
+
+  const contextClick = element => !element.dispatchEvent(new MouseEvent('contextmenu', {
+    bubbles: true, cancelable: true, button: 2,
+    clientX: element.getBoundingClientRect().left + 1,
+    clientY: element.getBoundingClientRect().top + 1,
+  }));
+  check(!contextClick(find('.reader-content p')), 'Plain text keeps its context menu');
+  check(contextClick(mark), 'Saved mark handles the context menu');
+  await wait(() => find('.highlight-trash'));
+  check(!button('Highlight') && !selection.rangeCount, 'Trash replaces selection actions');
+  window.webkit.messageHandlers.key.postMessage('Escape');
+  await wait(() => !find('.highlight-trash'));
+  check(document.activeElement === mark, 'Escape returns focus to the mark');
+
   button('Highlights').click();
   await wait(() => find('.highlight-panel'));
   check(!visible(pane) && !visible(rail), 'Highlights panel tucks away library');
@@ -165,8 +189,21 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
     button('Highlights').click();
     await wait(() => find('.highlight-panel'));
   }
-  button('Remove highlight').click();
-  await wait(() => !find('mark') && !button('Remove highlight'));
+  find('[aria-label="Close highlights"]').click();
+  await wait(() => !find('.highlight-panel'));
+  const nextMark = find('[data-text-block="2"] mark');
+  nextMark.scrollIntoView({block:'center'});
+  await frame();
+  check(contextClick(nextMark), 'Any fragment of a highlight opens its trash action');
+  await wait(() => find('.highlight-trash'));
+  const trash = find('.highlight-trash');
+  trash.click();
+  await wait(() => find('.highlight-feedback')?.textContent === 'Could not delete. Try again.');
+  check(find('mark') && find('.highlight-trash') === trash, 'Delete failure keeps the mark and allows retry');
+  trash.click();
+  await wait(() => !find('mark') && !find('.highlight-trash'));
+  button('Highlights').click();
+  await wait(() => find('.highlight-panel')?.textContent.includes('No highlights yet.'));
   find('[aria-label="Close highlights"]').click();
   await wait(() => !find('.highlight-panel'));
   const scroll = find('.reader-scroll');

@@ -431,6 +431,9 @@
   font: 500 .875rem/1.4 var(--font-sans);
 }
 .highlight-feedback { bottom: 1rem; left: 50%; transform: translateX(-50%); }
+.highlight-trash { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; cursor: pointer; }
+.highlight-trash:hover { background: var(--muted); }
+.highlight-trash[aria-disabled="true"] { opacity: 0.65; cursor: wait; }
 .reader-content mark { background: #ffe3a0; color: inherit; }
 .dark .reader-content mark { background: #675018; }
 @media (width < 960px) {

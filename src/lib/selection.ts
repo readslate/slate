@@ -18,6 +18,12 @@ export function selectedPassage(root: HTMLElement): Passage | null {
   if (!selection || selection.rangeCount !== 1 || selection.isCollapsed) return null;
   const range = selection.getRangeAt(0);
   if (!root.contains(range.commonAncestorContainer) || !selection.toString().trim()) return null;
+  const ancestor = range.commonAncestorContainer;
+  const element = ancestor instanceof Element ? ancestor : ancestor.parentElement;
+  if (element?.closest("mark[data-highlight-id]")) return null;
+  for (const mark of range.cloneContents().querySelectorAll("mark[data-highlight-id]")) {
+    if (mark.textContent) return null;
+  }
   let start: Endpoint | undefined;
   let end: Endpoint | undefined;
   for (const block of root.querySelectorAll<HTMLElement>("[data-text-block]")) {

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { DocumentView } from "./document-view";
+import { Icon } from "./sidebar";
 import { appApi, errorMessage } from "@/lib/api";
 import type { ArticleDocument, Highlight } from "@/lib/article";
 import { selectedPassage, type Passage } from "@/lib/selection";
@@ -12,9 +13,17 @@ interface Props {
   header: ReactNode;
 }
 
+interface HighlightMenu {
+  id: string;
+  mark: HTMLElement;
+  x: number;
+  y: number;
+}
+
 export function HighlightReader({ articleId, document: article, panel, closePanel, header }: Props) {
   const body = useRef<HTMLDivElement>(null);
   const action = useRef<HTMLButtonElement>(null);
+  const trash = useRef<HTMLButtonElement>(null);
   const panelClose = useRef<HTMLButtonElement>(null);
   const [items, setItems] = useState<Highlight[]>([]);
   const lastLoad = useRef(0);
@@ -24,6 +33,7 @@ export function HighlightReader({ articleId, document: article, panel, closePane
   const [actionError, setActionError] = useState("");
   const [removeError, setRemoveError] = useState("");
   const [passage, setPassage] = useState<Passage | null>(null);
+  const [menu, setMenu] = useState<HighlightMenu | null>(null);
 
   const reload = useCallback(async () => {
     const request = ++lastLoad.current;
@@ -46,7 +56,7 @@ export function HighlightReader({ articleId, document: article, panel, closePane
   useEffect(() => {
     let dragging = false;
     const readSelection = () => {
-      if (busy || dragging || !body.current || (action.current && document.activeElement === action.current)) return;
+      if (menu || busy || dragging || !body.current || (action.current && document.activeElement === action.current)) return;
       setPassage(selectedPassage(body.current));
     };
     const down = (event: PointerEvent) => {
@@ -74,7 +84,32 @@ export function HighlightReader({ articleId, document: article, panel, closePane
       document.removeEventListener("pointerup", up);
       document.removeEventListener("keydown", key);
     };
-  }, [busy]);
+  }, [busy, menu]);
+
+  useEffect(() => {
+    if (!menu) return;
+    trash.current?.focus({ preventScroll: true });
+    const dismiss = () => setMenu(null);
+    const outside = (event: PointerEvent) => {
+      if (!trash.current?.contains(event.target as Node)) dismiss();
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      dismiss();
+      menu.mark.focus({ preventScroll: true });
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape, true);
+    window.addEventListener("scroll", dismiss, true);
+    window.addEventListener("resize", dismiss);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape, true);
+      window.removeEventListener("scroll", dismiss, true);
+      window.removeEventListener("resize", dismiss);
+    };
+  }, [menu]);
 
   useLayoutEffect(() => {
     if (!passage) return;
@@ -127,14 +162,36 @@ export function HighlightReader({ articleId, document: article, panel, closePane
     }
   }
 
-  async function remove(id: string) {
+  function openHighlightMenu(event: MouseEvent<HTMLDivElement>) {
+    if (!(event.target instanceof Element)) return;
+    const mark = event.target.closest<HTMLElement>("mark[data-highlight-id]");
+    const id = mark?.dataset.highlightId;
+    if (!mark || !id) return;
+    event.preventDefault();
+    if (busy || loading) return;
+
+    const rect = mark.getBoundingClientRect();
+    const keyboard = event.clientX === 0 && event.clientY === 0;
+    setPassage(null);
+    setActionError("");
+    window.getSelection()?.removeAllRanges();
+    setMenu({ id, mark, x: keyboard ? rect.left : event.clientX, y: keyboard ? rect.top : event.clientY });
+  }
+
+  async function remove(id: string, inline = false) {
+    if (busy || loading) return;
     setBusy(true);
-    setRemoveError("");
+    const setError = inline ? setActionError : setRemoveError;
+    setError("");
     try {
       await appApi.deleteHighlight(articleId, id);
+      if (inline && document.activeElement === trash.current) {
+        body.current?.closest<HTMLElement>(".reader-scroll")?.focus({ preventScroll: true });
+      }
+      setMenu(current => current?.id === id ? null : current);
       setItems(current => current.filter(h => h.id !== id));
     } catch (err) {
-      setRemoveError(errorMessage(err));
+      setError(errorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -152,12 +209,25 @@ export function HighlightReader({ articleId, document: article, panel, closePane
       <div className="reader-scroll" tabIndex={0} role="region" aria-label="Article">
         <article className="reader-page">
           {header}
-          <div ref={body}><DocumentView document={article} highlights={items} /></div>
+          <div ref={body} onContextMenu={openHighlightMenu}>
+            <DocumentView document={article} highlights={items} />
+          </div>
         </article>
         {passage && (
           <button ref={action} className="highlight-action" disabled={busy || loading}
             onMouseDown={event => event.preventDefault()} onClick={save}>
             {busy ? "Saving…" : "Highlight"}
+          </button>
+        )}
+        {menu && (
+          <button ref={trash} type="button" className="highlight-action highlight-trash"
+            aria-label="Delete highlight" title="Delete highlight" aria-disabled={busy}
+            style={{
+              left: `clamp(4px, ${menu.x}px, calc(100vw - 40px))`,
+              top: `clamp(4px, ${menu.y >= 40 ? menu.y - 40 : menu.y + 4}px, calc(100dvh - 40px))`,
+            }}
+            onClick={() => remove(menu.id, true)}>
+            <Icon name="trash" />
           </button>
         )}
         {actionError && <p className="highlight-feedback" role="alert">{actionError}</p>}
