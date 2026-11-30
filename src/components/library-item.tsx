@@ -24,7 +24,7 @@ export function LibraryItem({ item }: { item: ArticleListItem }) {
         to={`/read/${item.id}`}
         className="library-row block rounded-md px-3 py-4 hover:bg-surface"
       >
-        <h2 className="wrap-anywhere text-base font-medium leading-snug">
+        <h2 className="wrap-anywhere line-clamp-2 text-base font-medium leading-snug">
           {item.title || site || "Untitled"}
         </h2>
         {metadata && <p className="mt-1 wrap-anywhere text-xs leading-relaxed text-muted">{metadata}</p>}
