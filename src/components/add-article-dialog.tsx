@@ -50,7 +50,7 @@ export function AddArticleDialog({ open, onClose, onSaved }: AddArticleDialogPro
       onClose();
     } catch (err) {
       const msg = errorMessage(err);
-      setError(/already saved/i.test(msg) ? "This article is already in your library." : msg);
+      setError(/already saved/i.test(msg) ? "This article is already saved." : msg);
       setSaving(false);
     }
   };

@@ -15,7 +15,10 @@ export const appApi = {
     invoke<Highlight>("create_highlight", { articleId, start, end }),
   deleteHighlight: (articleId: string, highlightId: string) =>
     invoke<void>("delete_highlight", { articleId, highlightId }),
-  listArticles: () => invoke<ArticleListItem[]>("list_articles"),
+  listArticles: (archived: boolean) => invoke<ArticleListItem[]>("list_articles", { archived }),
+  setArticleArchived: (articleId: string, archived: boolean) =>
+    invoke<void>("set_article_archived", { articleId, archived }),
+  deleteArticle: (articleId: string) => invoke<void>("delete_article", { articleId }),
   saveArticle: (url: string) => invoke<ArticleDTO>("save_article", { url }),
   getArticle: (id: string) => invoke<ArticleDTO>("get_article", { id }),
 };

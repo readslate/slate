@@ -1,6 +1,7 @@
 import { NavLink } from "react-router-dom";
-import type { ArticleListItem } from "@/lib/article";
+import { articlePath, type ArticleListItem } from "@/lib/article";
 import { formatReadTime, formatSavedAge } from "@/lib/format";
+import { ArticleActions, type ArticleActionHandlers } from "./article-actions";
 
 function siteName(url: string) {
   try {
@@ -10,22 +11,23 @@ function siteName(url: string) {
   }
 }
 
-export function LibraryItem({ item }: { item: ArticleListItem }) {
+export function LibraryItem({ item, actions }: { item: ArticleListItem; actions: ArticleActionHandlers }) {
   const site = siteName(item.url);
   const readTime = formatReadTime(item.readingTime);
   const metadata = [site, readTime && `${readTime} read`, formatSavedAge(item.createdAt)]
     .filter(Boolean)
     .join(" · ");
+  const title = item.title || site || "Untitled";
 
   return (
-    <li>
+    <li className="library-entry">
       <NavLink
         data-article-id={item.id}
-        to={`/read/${item.id}`}
+        to={articlePath(item.id, actions.archived)}
         className="library-row block rounded-md px-3 py-4 hover:bg-surface"
       >
-        <h2 className="wrap-anywhere line-clamp-2 text-base font-medium leading-snug">
-          {item.title || site || "Untitled"}
+        <h2 className="wrap-anywhere line-clamp-2 pr-9 text-base font-medium leading-snug">
+          {title}
         </h2>
         {metadata && <p className="mt-1 wrap-anywhere text-xs leading-relaxed text-muted">{metadata}</p>}
         {item.description && (
@@ -34,6 +36,7 @@ export function LibraryItem({ item }: { item: ArticleListItem }) {
           </p>
         )}
       </NavLink>
+      <ArticleActions article={{ id: item.id, title }} {...actions} />
     </li>
   );
 }

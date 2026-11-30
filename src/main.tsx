@@ -27,6 +27,8 @@ root.render(
         <Route element={<Workspace />}>
           <Route index element={null} />
           <Route path="/read/:id" element={<Reader />} />
+          <Route path="/archive" element={null} />
+          <Route path="/archive/read/:id" element={<Reader />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

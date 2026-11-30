@@ -7,7 +7,7 @@ use std::{path::Path, time::Duration};
 use uuid::Uuid;
 
 const SCHEMA: &str = include_str!("../schema.sql");
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,6 +40,7 @@ pub struct Article {
     status: String,
     language: String,
     created_at: String,
+    archived: bool,
 }
 
 pub struct Library {
@@ -71,12 +72,13 @@ impl Library {
         Ok(Self { db })
     }
 
-    pub fn list(&self) -> rusqlite::Result<Vec<ArticleListItem>> {
+    pub fn list(&self, archived: bool) -> rusqlite::Result<Vec<ArticleListItem>> {
         let mut statement = self.db.prepare(
             "SELECT id, title, description, url, created_at, reading_time_seconds
-             FROM articles ORDER BY created_at DESC, id DESC",
+             FROM articles WHERE (archived_at IS NOT NULL) = ?1
+             ORDER BY COALESCE(archived_at, created_at) DESC, id DESC",
         )?;
-        let rows = statement.query_map([], |row| {
+        let rows = statement.query_map([archived], |row| {
             let seconds: i64 = row.get(5)?;
             Ok(ArticleListItem {
                 id: row.get(0)?,
@@ -93,7 +95,7 @@ impl Library {
     pub fn get(&self, id: &str) -> rusqlite::Result<Option<Article>> {
         self.db.query_row(&format!("SELECT a.id, a.url, a.canonical_url, a.title, a.description, p.name,
             {AUTHORS}, {TAGS}, a.published_at, a.modified_at, a.content_html, a.document_json, a.word_count,
-            a.reading_time_seconds, a.status, a.language, a.created_at FROM articles a
+            a.reading_time_seconds, a.status, a.language, a.created_at, a.archived_at IS NOT NULL FROM articles a
             LEFT JOIN publishers p ON p.id = a.publisher_id WHERE a.id = ?1"), [id], |row| {
             Ok(Article {
                 id: row.get(0)?, url: row.get(1)?, canonical_url: text(row, 2)?, title: row.get(3)?,
@@ -101,9 +103,34 @@ impl Library {
                 published_at: row.get(8)?, modified_at: row.get(9)?, content_html: row.get(10)?,
                 document: row.get::<_, Option<String>>(11)?.as_deref().and_then(Document::from_json),
                 word_count: row.get(12)?, reading_time_seconds: row.get(13)?, status: row.get(14)?,
-                language: text(row, 15)?, created_at: row.get(16)?,
+                language: text(row, 15)?, created_at: row.get(16)?, archived: row.get(17)?,
             })
         }).optional()
+    }
+
+    pub fn set_archived(&self, id: &str, archived: bool) -> Result<(), String> {
+        let changed = self
+            .db
+            .execute(
+                "UPDATE articles SET archived_at = CASE WHEN ?2 THEN COALESCE(archived_at, ?3) END
+             WHERE id = ?1",
+                params![
+                    id,
+                    archived,
+                    Utc::now().format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string()
+                ],
+            )
+            .map_err(sql_error)?;
+        if changed == 0 {
+            return Err("Article was not found".into());
+        }
+        Ok(())
+    }
+
+    pub fn delete(&self, id: &str) -> rusqlite::Result<()> {
+        self.db
+            .execute("DELETE FROM articles WHERE id = ?1", [id])?;
+        Ok(())
     }
 
     pub fn contains(&self, url: &str) -> rusqlite::Result<bool> {
@@ -197,15 +224,15 @@ fn migrate(db: &mut Connection) -> Result<(), Box<dyn std::error::Error>> {
         .into());
     }
     transaction.execute_batch(SCHEMA)?;
-    let column = transaction
-        .query_row(
-            "SELECT 1 FROM pragma_table_info('articles') WHERE name = 'document_json'",
-            [],
-            |_| Ok(()),
-        )
-        .optional()?;
-    if column.is_none() {
-        transaction.execute_batch("ALTER TABLE articles ADD COLUMN document_json TEXT")?;
+    for column in ["document_json", "archived_at"] {
+        let exists: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('articles') WHERE name = ?1)",
+            [column],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            transaction.execute_batch(&format!("ALTER TABLE articles ADD COLUMN {column} TEXT"))?;
+        }
     }
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     transaction.commit()?;
@@ -296,7 +323,7 @@ mod tests {
         assert!(
             matches!(library.save("https://example.test/other", extract()), Err(error) if error == "Article already saved")
         );
-        let items = library.list().unwrap();
+        let items = library.list(false).unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].url, url.as_str());
         assert_eq!(items[0].created_at, saved.created_at);
@@ -312,6 +339,13 @@ mod tests {
                 .id,
             "b1"
         );
+        library.set_archived(&saved.id, true).unwrap();
+        assert!(library.contains(url.as_str()).unwrap());
+        library.delete(&saved.id).unwrap();
+        assert!(!library.contains(url.as_str()).unwrap());
+        let resaved = library.save(url.as_str(), extract()).unwrap();
+        assert_ne!(resaved.id, saved.id);
+        assert!(!resaved.archived);
     }
 
     #[test]
@@ -345,5 +379,85 @@ mod tests {
             )
             .unwrap();
         assert!(library.get("legacy").unwrap().unwrap().document.is_none());
+    }
+
+    #[test]
+    fn migrates_and_persists_archive_moves_and_cascades_article_deletion() {
+        let path = std::env::temp_dir().join(format!("slate-archive-{}.db", Uuid::new_v4()));
+        {
+            let db = Connection::open(&path).unwrap();
+            db.execute_batch(&SCHEMA.replace(",\n  archived_at TEXT", ""))
+                .unwrap();
+            db.pragma_update(None, "user_version", 1).unwrap();
+            db.execute_batch(
+                "INSERT INTO articles (id, url, title, content_html, content_text, status, created_at, updated_at, fetched_at, document_json)
+                 VALUES ('first', 'https://example.test/first', 'First', '<p>Saved</p>', 'Saved', 'finished', '2026-01-01', '2026-01-01', '2026-01-01',
+                         '{\"version\":1,\"blocks\":[{\"id\":\"b1\",\"type\":\"paragraph\",\"text\":\"Saved\",\"inlines\":[{\"type\":\"text\",\"text\":\"Saved\"}]}]}'),
+                        ('second', 'https://example.test/second', 'Second', '<p>Legacy</p>', 'Legacy', 'unread', '2026-01-02', '2026-01-02', '2026-01-02', NULL);
+                 INSERT INTO article_highlights VALUES ('mark','first','b1',0,'b1',5,'Saved','2026-01-01');
+                 INSERT INTO authors VALUES ('author','Writer','writer');
+                 INSERT INTO article_authors VALUES ('first','author',0), ('second','author',0);"
+            ).unwrap();
+        }
+        let ids = |library: &Library, archived| -> Vec<String> {
+            library
+                .list(archived)
+                .unwrap()
+                .into_iter()
+                .map(|item| item.id)
+                .collect()
+        };
+        {
+            let library = Library::open(&path).unwrap();
+            assert_eq!(ids(&library, false), ["second", "first"]);
+            assert!(ids(&library, true).is_empty());
+            assert_eq!(
+                library.get("second").unwrap().unwrap().content_html,
+                "<p>Legacy</p>"
+            );
+            library.set_archived("second", true).unwrap();
+            library
+                .db
+                .execute(
+                    "UPDATE articles SET archived_at = '2000-01-01' WHERE id = 'second'",
+                    [],
+                )
+                .unwrap();
+            library.set_archived("first", true).unwrap();
+            library.set_archived("second", true).unwrap();
+            assert_eq!(ids(&library, true), ["first", "second"]);
+            assert!(ids(&library, false).is_empty());
+        }
+        {
+            let library = Library::open(&path).unwrap();
+            assert_eq!(ids(&library, true), ["first", "second"]);
+            let article = library.get("first").unwrap().unwrap();
+            assert!(article.archived);
+            assert_eq!(article.status, "finished");
+            assert_eq!(article.document.unwrap().plain_text(), "Saved");
+            assert_eq!(library.highlights("first").unwrap().len(), 1);
+            library.set_archived("first", false).unwrap();
+            library.set_archived("second", false).unwrap();
+            assert_eq!(ids(&library, false), ["second", "first"]);
+            assert_eq!(library.highlights("first").unwrap().len(), 1);
+            library.delete("first").unwrap();
+            library.delete("first").unwrap();
+            assert!(library.get("first").unwrap().is_none());
+            assert!(library.set_archived("first", true).is_err());
+            let count: i64 = library
+                .db
+                .query_row("SELECT COUNT(*) FROM article_highlights", [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(count, 0);
+            let count: i64 = library
+                .db
+                .query_row("SELECT COUNT(*) FROM article_authors", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(count, 1);
+            assert_eq!(library.get("second").unwrap().unwrap().authors, ["Writer"]);
+        }
+        std::fs::remove_file(path).unwrap();
     }
 }

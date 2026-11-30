@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 const paths = {
+  archive: "M4 4h16v4H4z M6 8v12h12V8 M10 12h4",
+  more: "M5 12h.01 M12 12h.01 M19 12h.01",
   trash: "M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v5 M14 11v5",
   library: "M4 4h3v16H4z M10 4h3v16h-3z M15 5l3-1 4 15-3 1z",
   add: "M12 5v14 M5 12h14",
@@ -20,7 +22,7 @@ export function Icon({ name }: { name: keyof typeof paths }) {
   );
 }
 
-export function Sidebar({ onAddClick }: { onAddClick: () => void }) {
+export function Sidebar({ onAddClick, archived }: { onAddClick: () => void; archived: boolean }) {
   const [dark, setDark] = useState(() => {
     const saved = localStorage.getItem("theme");
     return saved ? saved === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -33,10 +35,13 @@ export function Sidebar({ onAddClick }: { onAddClick: () => void }) {
 
   return (
     <nav className="app-rail" aria-label="App navigation">
-      <Link to="/" aria-current="location" className="rail-button" title="Library" aria-label="Library">
+      <Link to="/" aria-current={archived ? undefined : "location"} className="rail-button" title="Library" aria-label="Library">
         <Icon name="library" />
       </Link>
-      <h1 className="mobile-library-title">Library</h1>
+      <Link to="/archive" aria-current={archived ? "location" : undefined} className="rail-button" title="Archive" aria-label="Archive">
+        <Icon name="archive" />
+      </Link>
+      <h1 className="mobile-library-title">{archived ? "Archive" : "Library"}</h1>
       <button className="rail-button" title="Add article" aria-label="Add article" onClick={onAddClick}>
         <Icon name="add" />
       </button>

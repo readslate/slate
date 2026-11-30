@@ -1,9 +1,11 @@
 import { ArticleContent } from "@/components/article-content";
+import { ArticleActions, type ArticleActionHandlers } from "@/components/article-actions";
 import { HighlightReader } from "@/components/highlight-reader";
 import { appApi, errorMessage, type ArticleDTO } from "@/lib/api";
+import { articlePath } from "@/lib/article";
 import { formatDate, formatReadTime } from "@/lib/format";
 import { useEffect, useState, useRef, type ReactNode } from "react";
-import { useOutletContext, useParams } from "react-router-dom";
+import { Navigate, useOutletContext, useParams } from "react-router-dom";
 
 // Reader view: loads a single article by id and renders its metadata plus the
 // structured document, falling back to the legacy sanitized HTML.
@@ -47,19 +49,28 @@ function ReaderPage({ articleId }: { articleId: string }) {
     };
   }, [articleId]);
 
-  const controls = useOutletContext<ReactNode>();
+  const { controls, actions } = useOutletContext<{ controls: ReactNode; actions: ArticleActionHandlers }>();
   function closePanel() {
     setPanel(false);
     toggle.current?.focus();
+  }
+
+  if (article && article.archived !== actions.archived) {
+    return <Navigate to={articlePath(articleId, article.archived)} replace />;
   }
 
   return (
     <>
       <header className="reader-toolbar">
         {controls}
-        {article?.document && (
-          <button ref={toggle} className="toolbar-button ml-auto" aria-expanded={panel}
-            onClick={() => setPanel(!panel)}>Highlights</button>
+        {article && (
+          <div className="ml-auto flex items-center gap-1">
+            {article.document && (
+              <button ref={toggle} className="toolbar-button" aria-expanded={panel}
+                onClick={() => setPanel(!panel)}>Highlights</button>
+            )}
+            <ArticleActions article={{ id: article.id, title: article.title || "Untitled" }} {...actions} />
+          </div>
         )}
       </header>
       {article?.document ? (

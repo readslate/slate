@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS articles (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   fetched_at TEXT NOT NULL,
-  document_json TEXT
+  document_json TEXT,
+  archived_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS authors (

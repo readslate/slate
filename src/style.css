@@ -440,3 +440,59 @@
   .highlight-panel { position: absolute; inset: 0 0 0 auto; width: min(100%, 320px); z-index: 3; }
   .highlight-panel .library-heading { display: flex; }
 }
+
+.library-entry { position: relative; }
+.library-entry > .article-actions { position: absolute; top: 5px; right: 5px; }
+@media (hover: hover) and (pointer: fine) {
+  .library-entry:not(:hover):not(:focus-within):not(:has(.article-action-error, .article-menu:popover-open)) > .article-actions {
+    opacity: 0;
+  }
+}
+.article-actions { position: relative; }
+.article-actions > button:hover, .article-actions:has(:popover-open) > button { background: var(--surface); color: var(--foreground); }
+.article-menu {
+  position: fixed;
+  inset: auto;
+  width: 10rem;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--foreground);
+  background: var(--background);
+  box-shadow: 0 5px 18px #0002;
+  font: 400 .8125rem/1.5 var(--font-sans);
+}
+.article-menu button {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 4px;
+  text-align: left;
+  cursor: pointer;
+}
+.article-menu button:is(:hover, :focus-visible) { background: var(--surface); }
+.article-action-error {
+  position: absolute;
+  z-index: 4;
+  top: calc(100% + 4px);
+  right: 0;
+  width: max-content;
+  max-width: 15rem;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--background);
+  color: var(--foreground);
+  font: 400 .8125rem/1.4 var(--font-sans);
+}
+.delete-article-dialog {
+  width: min(28rem, calc(100% - 2rem));
+  margin: auto;
+  padding: 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--foreground);
+  background: var(--surface);
+}
+.delete-article-dialog::backdrop { background: #0006; }

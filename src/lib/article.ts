@@ -8,6 +8,7 @@ export interface ArticleListItem {
 }
 
 export interface ArticleDTO extends Omit<ArticleListItem, "readingTime"> {
+  archived: boolean;
   publisher: string;
   authors: string[];
   publishedAt: string | null;
@@ -20,6 +21,10 @@ export interface ArticleDTO extends Omit<ArticleListItem, "readingTime"> {
   wordCount: number;
   readingTimeSeconds: number;
   language: string;
+}
+
+export function articlePath(id: string, archived: boolean) {
+  return `${archived ? "/archive" : ""}/read/${encodeURIComponent(id)}`;
 }
 
 export interface ArticleDocument {

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { DeleteArticleDialog } from "@/components/delete-article-dialog";
+import type { ActionArticle, ArticleActionHandlers } from "@/components/article-actions";
 import { LibraryItem } from "@/components/library-item";
 import { AddArticleDialog } from "@/components/add-article-dialog";
 import { Icon, Sidebar } from "@/components/sidebar";
@@ -6,34 +8,52 @@ import { appApi, errorMessage, type ArticleListItem } from "@/lib/api";
 import { Outlet, useMatch, useNavigate } from "react-router-dom";
 
 export default function Workspace() {
-  const [articles, setArticles] = useState<ArticleListItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const archived = Boolean(useMatch("/archive/*"));
+  const libraryRead = useMatch("/read/:id");
+  const archiveRead = useMatch("/archive/read/:id");
+  const articleId = (archived ? archiveRead : libraryRead)?.params.id;
+  const home = archived ? "/archive" : "/";
+  const collection = archived ? "Archive" : "Library";
+  const [list, setList] = useState<{ archived: boolean; articles: ArticleListItem[]; error?: string }>();
+  const articles = list?.archived === archived ? list.articles : undefined;
+  const listError = list?.archived === archived ? list.error : undefined;
+  const lastRequest = useRef(0);
   const [addOpen, setAddOpen] = useState(false);
 
-  const load = useCallback(async () => {
-    setError(null);
+  const load = useCallback(async (isArchived: boolean) => {
+    const request = ++lastRequest.current;
     try {
-      const items = await appApi.listArticles();
-      setArticles(items);
+      const articles = await appApi.listArticles(isArchived);
+      if (request === lastRequest.current) setList({ archived: isArchived, articles });
     } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setLoading(false);
+      if (request === lastRequest.current) {
+        setList({ archived: isArchived, articles: [], error: errorMessage(err) });
+      }
     }
   }, []);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    void load(archived);
+    return () => { lastRequest.current++; };
+  }, [archived, load]);
 
-  const articleId = useMatch("/read/:id")?.params.id;
   const [focus, setFocus] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
+  const [deleteTarget, setDeleteTarget] = useState<ActionArticle & { trigger: HTMLButtonElement }>();
+  const [deleteError, setDeleteError] = useState("");
+  const returnFocus = useRef<HTMLButtonElement>(null);
+  const [focusAfterAction, setFocusAfterAction] = useState<{ home: string; index: number; id: string }>();
   const library = useRef<HTMLElement>(null);
   const navigate = useNavigate();
   const closeButton = useRef<HTMLButtonElement>(null);
   const lastArticle = useRef<string | undefined>(undefined);
+  const currentView = useRef({ articleId, archived, home, articles });
   const focused = Boolean(articleId && focus);
+
+  useLayoutEffect(() => {
+    currentView.current = { articleId, archived, home, articles };
+  }, [articleId, archived, home, articles]);
 
   useLayoutEffect(() => {
     const previous = lastArticle.current;
@@ -51,6 +71,33 @@ export default function Workspace() {
     lastArticle.current = articleId;
   }, [articleId, articles, focused]);
 
+  useLayoutEffect(() => {
+    if (deleteTarget || !returnFocus.current) return;
+    returnFocus.current.focus({ preventScroll: true });
+    returnFocus.current = null;
+  }, [deleteTarget]);
+
+  useLayoutEffect(() => {
+    if (!focusAfterAction) return;
+    if (focusAfterAction.home === home && articleId !== focusAfterAction.id) {
+      const rows = library.current?.querySelectorAll<HTMLElement>("[data-article-id]");
+      const next = rows?.[focusAfterAction.index] ?? rows?.[focusAfterAction.index - 1];
+      if (next) {
+        next.focus({ preventScroll: true });
+        next.scrollIntoView({ block: "nearest" });
+      } else {
+        const heading = library.current?.querySelector("h1");
+        const target = heading?.getClientRects().length
+          ? heading
+          : library.current?.querySelector<HTMLElement>(".library-scroll");
+        target?.focus({ preventScroll: true });
+      }
+      setFocusAfterAction(undefined);
+    } else if (focusAfterAction.home !== home) {
+      setFocusAfterAction(undefined);
+    }
+  }, [articleId, focusAfterAction, home]);
+
   useEffect(() => {
     if (!focus) return;
     const narrow = window.matchMedia("(width < 960px)");
@@ -61,30 +108,76 @@ export default function Workspace() {
     return () => narrow.removeEventListener("change", exitOnNarrow);
   }, [focus]);
 
+  async function updateArticle(id: string, operation: () => Promise<void>) {
+    if (pending.current) return;
+    const origin = currentView.current;
+    pending.current = true;
+    setBusy(true);
+    try {
+      await operation();
+      const view = currentView.current;
+      if (view.home === origin.home) {
+        const index = view.articles?.findIndex(article => article.id === id) ?? -1;
+        if (index >= 0 || view.articleId === id) {
+          setList(current => current?.archived === view.archived
+            ? { ...current, articles: current.articles.filter(article => article.id !== id) }
+            : current);
+          setFocusAfterAction({ home: view.home, index: Math.max(0, index), id });
+        }
+      }
+      if (view.articleId === id) navigate(view.home, { replace: true });
+      void load(view.archived);
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+
+  const actions: ArticleActionHandlers = {
+    archived,
+    busy,
+    moveArticle: id => updateArticle(id, () => appApi.setArticleArchived(id, !archived)),
+    confirmDelete: (article, trigger) => {
+      setDeleteError("");
+      setDeleteTarget({ ...article, trigger });
+    },
+  };
+
+  async function deleteArticle() {
+    if (!deleteTarget || pending.current) return;
+    setDeleteError("");
+    try {
+      await updateArticle(deleteTarget.id, () => appApi.deleteArticle(deleteTarget.id));
+      setDeleteTarget(undefined);
+    } catch (err) {
+      setDeleteError(errorMessage(err));
+    }
+  }
+
   function openAddDialog() {
     setAddOpen(true);
   }
 
   return (
     <div className="workspace" data-reading={Boolean(articleId)} data-focus={focused}>
-      <Sidebar onAddClick={openAddDialog} />
+      <Sidebar onAddClick={openAddDialog} archived={archived} />
       <section
         ref={library}
         className="library-pane"
-        aria-label="Saved articles"
+        aria-label={collection}
       >
         <header className="library-heading">
-          <h1>Library</h1>
+          <h1 tabIndex={-1}>{collection}</h1>
         </header>
-        <div className="library-scroll">
+        <div className="library-scroll" tabIndex={-1}>
           <div className="library-list">
-            {loading ? (
+            {!articles ? (
               <p className="text-sm text-muted">Loading…</p>
-            ) : error ? (
+            ) : listError ? (
               <div className="space-y-2">
-                <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
+                <p className="text-sm text-red-600 dark:text-red-400">{listError}</p>
                 <button
-                  onClick={load}
+                  onClick={() => load(archived)}
                   className="rounded-md bg-accent-soft px-3 py-2 text-sm font-medium transition-colors hover:bg-foreground/10"
                 >
                   Retry
@@ -93,9 +186,11 @@ export default function Workspace() {
             ) : articles.length > 0 ? (
               <ul className="divide-y divide-border">
                 {articles.map((item) => (
-                  <LibraryItem key={item.id} item={item} />
+                  <LibraryItem key={item.id} item={item} actions={actions} />
                 ))}
               </ul>
+            ) : archived ? (
+              <p className="px-3 py-4 text-sm text-muted">No archived articles yet.</p>
             ) : (
               <EmptyLibrary onAddClick={openAddDialog} />
             )}
@@ -104,24 +199,32 @@ export default function Workspace() {
       </section>
       <main className="reader-pane" aria-label="Reader">
         {articleId ? (
-          <Outlet context={<>
+          <Outlet context={{ actions, controls: <>
             <button ref={closeButton} className="toolbar-button size-9" aria-label="Close article"
-              title="Close article" onClick={() => navigate("/")}>
+              title="Close article" onClick={() => navigate(home)}>
               <Icon name="close" />
             </button>
             <button className="toolbar-button focus-toggle" aria-pressed={focused} onClick={() => setFocus(!focus)}>
               <Icon name={focused ? "restore" : "focus"} /> {focused ? "Exit focus" : "Focus"}
             </button>
-          </>} />
+          </> }} />
         ) : (
           <p className="m-auto text-sm text-muted">Select an article to read.</p>
         )}
       </main>
 
+      {deleteTarget && (
+        <DeleteArticleDialog title={deleteTarget.title} busy={busy} error={deleteError}
+          onCancel={() => {
+            returnFocus.current = deleteTarget.trigger;
+            setDeleteTarget(undefined);
+          }}
+          onDelete={deleteArticle} />
+      )}
       <AddArticleDialog
         open={addOpen}
         onClose={() => setAddOpen(false)}
-        onSaved={() => load()}
+        onSaved={() => load(currentView.current.archived)}
       />
     </div>
   );

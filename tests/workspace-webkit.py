@@ -23,7 +23,7 @@ class Assets(SimpleHTTPRequestHandler):
         super().__init__(*args, directory=DIST)
 
     def do_GET(self):
-        if self.path.startswith("/read/"):
+        if self.path.startswith("/read/") or self.path.startswith("/archive"):
             self.path = "/index.html"
         super().do_GET()
 
@@ -33,7 +33,7 @@ class Assets(SimpleHTTPRequestHandler):
 
 SCRIPT = """
 const rows = Array.from({length: 50}, (_, i) => ({
-  id: String(i), title: 'Article ' + i, url: 'https://example.test/' + i,
+  id: String(i), title: 'Article ' + i, url: 'https://example.test/' + i, archived: false,
   createdAt: new Date().toISOString(), description: 'An excerpt. '.repeat(40), readingTime: 5
 }));
 const paragraph = 'A paragraph of sample prose for testing the width of the reading column. '.repeat(4);
@@ -45,11 +45,23 @@ blocks[1].inlines = [{type:'text',text:'😀é',marks:['bold']},{type:'break'},
 let savedHighlight;
 let failSave = true;
 let failDelete = true;
+let failArchive = true;
+let failArticleDelete = true;
 let listState = 'error';
 window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   if (cmd === 'list_articles') {
     if (listState === 'error') throw 'Library unavailable';
-    return listState === 'empty' ? [] : rows;
+    return listState === 'empty' ? [] : rows.filter(row => row.archived === args.archived);
+  }
+  if (cmd === 'set_article_archived') {
+    if (failArchive) { failArchive = false; throw 'Archive failed'; }
+    rows.find(row => row.id === args.articleId).archived = args.archived;
+    return;
+  }
+  if (cmd === 'delete_article') {
+    if (failArticleDelete) { failArticleDelete = false; throw 'Delete failed'; }
+    rows.splice(rows.findIndex(row => row.id === args.articleId), 1);
+    return;
   }
   if (cmd === 'save_article') {
     if (args.url !== 'https://example.test/20') throw 'Unexpected URL';
@@ -254,6 +266,83 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   await wait(() => find('.reader-page')?.textContent.includes('Article not found'));
   close().click();
   await wait(() => location.pathname === '/' && !close());
+
+  const readerActions = () => find('.reader-toolbar button[aria-haspopup="menu"]');
+  const rowActions = id => link(id)?.parentElement.querySelector('button[aria-haspopup="menu"]');
+  const menu = () => find('.article-menu:popover-open');
+  const choose = text => [...menu().querySelectorAll('button')].find(b => b.textContent.trim() === text).click();
+  const openMenu = async trigger => {
+    trigger.focus({preventScroll:true});
+    trigger.click();
+    await wait(() => menu()?.contains(document.activeElement));
+  };
+  link(21).click();
+  await wait(() => readerActions());
+  check(!button('Highlights') && visible(readerActions()), 'Legacy reader has article actions');
+  await openMenu(readerActions());
+  window.webkit.messageHandlers.key.postMessage('Down');
+  await wait(() => document.activeElement.textContent === 'Delete');
+  window.webkit.messageHandlers.key.postMessage('Escape');
+  await wait(() => !menu());
+  check(document.activeElement === readerActions(), 'Escape returns to the menu trigger');
+  await openMenu(readerActions());
+  choose('Archive');
+  await wait(() => find('.article-action-error')?.textContent === 'Archive failed');
+  check(location.pathname === '/read/21', 'Failed move keeps article open');
+  await openMenu(readerActions());
+  choose('Archive');
+  await wait(() => location.pathname === '/' && !link(21));
+  rail.querySelector('[aria-label="Archive"]').click();
+  await wait(() => location.pathname === '/archive' && link(21));
+  link(21).click();
+  await wait(() => location.pathname === '/archive/read/21' && readerActions());
+  await openMenu(readerActions());
+  choose('Move to Library');
+  await wait(() => location.pathname === '/archive' && !link(21));
+  libraryLink.click();
+  await wait(() => link(21));
+
+  if (wide) {
+    link(20).click();
+    await wait(() => find('article pre'));
+    const currentScroll = find('.reader-scroll');
+    currentScroll.scrollTop = 400;
+    link(22).scrollIntoView({block:'center'});
+    await openMenu(rowActions(22));
+    choose('Archive');
+    await wait(() => !link(22));
+    check(location.pathname === '/read/20' && currentScroll === find('.reader-scroll') && currentScroll.scrollTop === 400,
+          'Moving another article leaves the reader in place');
+    close().click();
+    await wait(() => !close());
+    history.pushState(null, '', '/read/22');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    await wait(() => location.pathname === '/archive/read/22' && readerActions());
+    close().click();
+    await wait(() => location.pathname === '/archive' && !close());
+    libraryLink.click();
+    await wait(() => link(21));
+  }
+
+  await openMenu(rowActions(21));
+  choose('Delete');
+  await wait(() => find('dialog[open]'));
+  check(document.activeElement === button('Cancel') && find('dialog').textContent.includes('Article 21'),
+        'Delete confirmation names the article and focuses Cancel');
+  button('Cancel').click();
+  await wait(() => !find('dialog[open]'));
+  check(document.activeElement === rowActions(21), 'Cancel restores focus and keeps the row');
+  link(21).click();
+  await wait(() => readerActions());
+  await openMenu(readerActions());
+  choose('Delete');
+  await wait(() => button('Delete article'));
+  button('Delete article').click();
+  await wait(() => find('dialog [role="alert"]')?.textContent === 'Delete failed');
+  check(location.pathname === '/read/21', 'Delete failure keeps the reader and confirmation');
+  button('Delete article').click();
+  await wait(() => location.pathname === '/' && !link(21) && !find('dialog[open]'));
+  check(document.activeElement === link(22) || document.activeElement === link(23), 'After deletion, focus moves to a neighboring row');
   return innerWidth + 'px passed';
 })().then(value => window.webkit.messageHandlers.result.postMessage(value),
           err => window.webkit.messageHandlers.result.postMessage(String(err)));

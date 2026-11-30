@@ -52,8 +52,29 @@ async fn delete_highlight(
 }
 
 #[tauri::command]
-async fn list_articles(state: State<'_, AppState>) -> Result<Vec<ArticleListItem>, String> {
-    state.with_library(|library| library.list().map_err(library::sql_error))
+async fn list_articles(
+    archived: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<Vec<ArticleListItem>, String> {
+    state.with_library(|library| {
+        library
+            .list(archived.unwrap_or(false))
+            .map_err(library::sql_error)
+    })
+}
+
+#[tauri::command]
+async fn set_article_archived(
+    article_id: String,
+    archived: bool,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state.with_library(|library| library.set_archived(&article_id, archived))
+}
+
+#[tauri::command]
+async fn delete_article(article_id: String, state: State<'_, AppState>) -> Result<(), String> {
+    state.with_library(|library| library.delete(&article_id).map_err(library::sql_error))
 }
 
 #[tauri::command]
@@ -137,6 +158,8 @@ pub fn run() {
             create_highlight,
             delete_highlight,
             list_articles,
+            set_article_archived,
+            delete_article,
             get_article,
             save_article,
             open_article_link
