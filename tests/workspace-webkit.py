@@ -41,6 +41,9 @@ const blocks = Array.from({length: 60}, (_, i) => ({
   id: String(i), type: 'paragraph', inlines: [{type:'text', text: paragraph}]
 }));
 blocks.push({id: 'code', type:'code', text: 'long_expression'.repeat(60)});
+blocks[1].inlines = [{type:'text',text:'😀é',marks:['bold']},{type:'break'},{type:'link',text:'repeat',href:'https://example.test'}];
+let savedHighlight;
+let failSave = true;
 let listState = 'error';
 window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   if (cmd === 'list_articles') {
@@ -52,6 +55,21 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
     listState = 'loaded';
     return rows[20];
   }
+  if (cmd === 'list_highlights') return savedHighlight && args.articleId === '20' ? [savedHighlight] : [];
+  if (cmd === 'create_highlight') {
+    const {articleId, start, end} = args;
+    if (articleId !== '20' || start.blockId !== '1' || start.offset !== 5 || end.blockId !== '2' || end.offset !== 1)
+      throw 'Unexpected anchor ' + JSON.stringify(args);
+    if (failSave) { failSave = false; throw 'Please retry'; }
+    savedHighlight = {id:'mark',start,end,selectedText:'repeat\\n\\nA',spans:[
+      {blockId:'1', start:5, end:11}, {blockId:'2', start:0, end:1}]};
+    return savedHighlight;
+  }
+  if (cmd === 'delete_highlight') {
+    if (args.highlightId !== 'mark' || args.articleId !== '20') throw 'Unexpected deletion';
+    savedHighlight = null;
+    return;
+  }
   if (cmd === 'get_article') {
     const row = rows.find(row => row.id === args.id);
     if (!row || row.id === '24') throw 'Article not found';
@@ -61,7 +79,13 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
 (async () => {
   const find = selector => document.querySelector(selector);
   const frame = () => new Promise(requestAnimationFrame);
-  const wait = async predicate => { while (!predicate()) await frame(); };
+  const wait = async predicate => {
+    const deadline = performance.now() + 4000;
+    while (!predicate()) {
+      if (performance.now() > deadline) throw Error('Timed out waiting for ' + predicate.toString());
+      await frame();
+    }
+  };
   const check = (ok, message) => { if (!ok) throw Error(message); };
   const link = id => find('[data-article-id="' + id + '"]');
   const visible = element => !!element.getClientRects().length;
@@ -113,6 +137,38 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   check(selectionColor === (dark ? 'rgb(52, 94, 148)' : 'rgb(181, 214, 255)'),
         'Article selection uses its theme blue');
   selection.removeAllRanges();
+  const anchor = find('[data-text-block="1"] a');
+  anchor.scrollIntoView({block:'center'});
+  find('.reader-scroll').focus({preventScroll:true});
+  selection.setBaseAndExtent(find('[data-text-block="2"]').firstChild, 1, anchor.firstChild, 0);
+  await wait(() => button('Highlight') && !button('Highlight').disabled);
+  button('Highlight').click();
+  await wait(() => find('[role="alert"]'));
+  check(find('[role="alert"]').textContent === 'Please retry', 'Save failure is visible');
+  check(!selection.isCollapsed, 'Failed save retains selection');
+  window.webkit.messageHandlers.key.postMessage('Tab');
+  await wait(() => document.activeElement === button('Highlight'));
+  window.webkit.messageHandlers.key.postMessage('Return');
+  await wait(() => find('article a mark') && !button('Highlight'));
+  check(find('article a mark').textContent === 'repeat', 'Marked link keeps its text');
+  close().click();
+  await wait(() => !close());
+  link(20).click();
+  await wait(() => find('article a mark'));
+  button('Highlights').click();
+  await wait(() => find('.highlight-panel'));
+  check(!visible(pane) && !visible(rail), 'Highlights panel tucks away library');
+  find('.highlight-quote').click();
+  check(document.activeElement.matches('mark'), 'Jump focuses marked text');
+  if (!wide) {
+    await wait(() => !find('.highlight-panel'));
+    button('Highlights').click();
+    await wait(() => find('.highlight-panel'));
+  }
+  button('Remove highlight').click();
+  await wait(() => !find('mark') && !button('Remove highlight'));
+  find('[aria-label="Close highlights"]').click();
+  await wait(() => !find('.highlight-panel'));
   const scroll = find('.reader-scroll');
   check(libraryLink.getAttribute('aria-current') === 'location' && link(20).getAttribute('aria-current') === 'page',
         'Library and selected article are both current');
@@ -140,8 +196,8 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
     check(Math.abs(find('article pre').getBoundingClientRect().top - top) < 2, 'Exit focus retains passage');
     link(21).click();
     await wait(() => find('article')?.textContent.includes('Legacy text'));
-    check(!find('.reader-scroll').scrollTop, 'New article opens at its beginning');
-    focus.click();
+    check(!find('.reader-scroll').scrollTop && !button('Highlights'), 'Legacy article opens at its beginning');
+    button('Focus').click();
     await wait(() => !visible(pane));
     check(link(21).getAttribute('aria-current') === 'page', 'Selected row');
   }

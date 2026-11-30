@@ -104,20 +104,15 @@ export default function Workspace() {
       </section>
       <main className="reader-pane" aria-label="Reader">
         {articleId ? (
-          <>
-            <header className="reader-toolbar">
-              <button ref={closeButton} className="toolbar-button size-9" aria-label="Close article"
-                title="Close article" onClick={() => navigate("/")}>
-                <Icon name="close" />
-              </button>
-              <button className="toolbar-button focus-toggle" aria-pressed={focused} onClick={() => setFocus(!focus)}>
-                <Icon name={focused ? "restore" : "focus"} /> {focused ? "Exit focus" : "Focus"}
-              </button>
-            </header>
-            <div key={articleId} className="reader-scroll" tabIndex={0} role="region" aria-label="Article">
-              <Outlet />
-            </div>
-          </>
+          <Outlet context={<>
+            <button ref={closeButton} className="toolbar-button size-9" aria-label="Close article"
+              title="Close article" onClick={() => navigate("/")}>
+              <Icon name="close" />
+            </button>
+            <button className="toolbar-button focus-toggle" aria-pressed={focused} onClick={() => setFocus(!focus)}>
+              <Icon name={focused ? "restore" : "focus"} /> {focused ? "Exit focus" : "Focus"}
+            </button>
+          </>} />
         ) : (
           <p className="m-auto text-sm text-muted">Select an article to read.</p>
         )}

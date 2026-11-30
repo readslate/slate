@@ -49,3 +49,22 @@ export interface DocumentInline {
   href?: string;
   marks?: string[];
 }
+
+export interface Endpoint {
+  blockId: string;
+  offset: number;
+}
+
+export interface HighlightSpan {
+  blockId: string;
+  start: number;
+  end: number;
+}
+
+export interface Highlight {
+  id: string;
+  start: Endpoint;
+  end: Endpoint;
+  selectedText: string;
+  spans: HighlightSpan[];
+}

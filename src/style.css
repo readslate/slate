@@ -408,3 +408,32 @@
   .reader-pane { min-height: 0; }
   .reader-page { max-width: 68ch; }
 }
+
+.highlight-layout { display: flex; flex: 1; min-height: 0; position: relative; }
+.highlight-layout .reader-scroll { min-width: 0; }
+.workspace:has(.highlight-panel) :is(.app-rail, .library-pane, .focus-toggle) { display: none; }
+.highlight-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 var(--list-width);
+  border-left: 1px solid var(--border);
+  background: var(--background);
+  font: 400 .875rem/1.5 var(--font-sans);
+}
+.highlight-quote { display: block; text-align: left; white-space: pre-line; overflow-wrap: anywhere; font: 1rem/1.5 var(--font-serif); }
+.highlight-action, .highlight-feedback {
+  position: fixed;
+  z-index: 2;
+  border-radius: 6px;
+  padding: .4rem .7rem;
+  background: var(--foreground);
+  color: var(--background);
+  font: 500 .875rem/1.4 var(--font-sans);
+}
+.highlight-feedback { bottom: 1rem; left: 50%; transform: translateX(-50%); }
+.reader-content mark { background: #ffe3a0; color: inherit; }
+.dark .reader-content mark { background: #675018; }
+@media (width < 960px) {
+  .highlight-panel { position: absolute; inset: 0 0 0 auto; width: min(100%, 320px); z-index: 3; }
+  .highlight-panel .library-heading { display: flex; }
+}

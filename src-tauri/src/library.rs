@@ -1,3 +1,4 @@
+pub mod highlights;
 use crate::{document::Document, extract::Extracted};
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
