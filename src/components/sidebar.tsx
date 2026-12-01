@@ -3,7 +3,6 @@ import { Link } from "react-router-dom";
 
 const paths = {
   archive: "M4 4h16v4H4z M6 8v12h12V8 M10 12h4",
-  more: "M5 12h.01 M12 12h.01 M19 12h.01",
   trash: "M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v5 M14 11v5",
   library: "M4 4h3v16H4z M10 4h3v16h-3z M15 5l3-1 4 15-3 1z",
   add: "M12 5v14 M5 12h14",
@@ -13,7 +12,16 @@ const paths = {
   restore: "M9 4v5H4 M20 9h-5V4 M15 20v-5h5 M4 15h5v5",
 };
 
-export function Icon({ name }: { name: keyof typeof paths }) {
+export function Icon({ name }: { name: keyof typeof paths | "more" }) {
+  if (name === "more") {
+    return (
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+        <circle cx="5" cy="12" r="2" />
+        <circle cx="12" cy="12" r="2" />
+        <circle cx="19" cy="12" r="2" />
+      </svg>
+    );
+  }
   return (
     <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"
       fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
