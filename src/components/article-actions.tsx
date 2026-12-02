@@ -60,7 +60,7 @@ export function ArticleActions({ article, archived, busy, moveArticle, confirmDe
     <div className="article-actions">
       <button ref={trigger} type="button" className="toolbar-button size-8"
         aria-label={`Actions for ${article.title}`} title="Article actions" aria-haspopup="menu" popoverTarget={id}
-        disabled={busy}>
+        data-action-article={article.id} data-article-title={article.title} disabled={busy}>
         <Icon name="more" />
       </button>
       <div ref={menu} id={id} className="article-menu" role="menu" aria-label="Article actions" popover="auto"
