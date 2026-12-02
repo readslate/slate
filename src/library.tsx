@@ -277,7 +277,7 @@ export default function Workspace() {
         {articleId ? (
           <Outlet context={{ actions, controls: <>
             <button ref={closeButton} className="toolbar-button size-9" aria-label="Close article"
-              title="Close article" onClick={() => navigate(home)}>
+              title="Close article (Esc)" aria-keyshortcuts="Escape" onClick={() => navigate(home)}>
               <Icon name="close" />
             </button>
             <button className="toolbar-button focus-toggle" aria-pressed={focused} onClick={() => setFocus(!focus)}>

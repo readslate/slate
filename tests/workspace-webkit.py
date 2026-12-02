@@ -270,7 +270,7 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   const readerActions = () => find('.reader-toolbar button[aria-haspopup="menu"]');
   const rowActions = id => link(id)?.parentElement.querySelector('button[aria-haspopup="menu"]');
   const menu = () => find('.article-menu:popover-open');
-  const choose = text => [...menu().querySelectorAll('button')].find(b => b.textContent.trim() === text).click();
+  const choose = text => [...menu().querySelectorAll('button')].find(b => b.querySelector('span').textContent === text).click();
   const openMenu = async trigger => {
     trigger.focus({preventScroll:true});
     trigger.click();
@@ -280,8 +280,11 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   await wait(() => readerActions());
   check(!button('Highlights') && visible(readerActions()), 'Legacy reader has article actions');
   await openMenu(readerActions());
+  check(close().title === 'Close article (Esc)', 'Close tooltip shows Escape');
+  check([...menu().querySelectorAll('kbd')].map(key => key.textContent).join(' ') === 'e #',
+        'Article menu shows archive and delete keys');
   window.webkit.messageHandlers.key.postMessage('Down');
-  await wait(() => document.activeElement.textContent === 'Delete');
+  await wait(() => document.activeElement.querySelector('span')?.textContent === 'Delete');
   window.webkit.messageHandlers.key.postMessage('Escape');
   await wait(() => !menu());
   check(document.activeElement === readerActions(), 'Escape returns to the menu trigger');
@@ -342,7 +345,7 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   check(location.pathname === '/read/21', 'Delete failure keeps the reader and confirmation');
   button('Delete article').click();
   await wait(() => location.pathname === '/' && !link(21) && !find('dialog[open]'));
-  check(document.activeElement === link(22) || document.activeElement === link(23), 'After deletion, focus moves to a neighboring row');
+  await wait(() => document.activeElement === link(22) || document.activeElement === link(23));
 
   const press = (key, options = {}) => (document.activeElement || document.body)
     .dispatchEvent(new KeyboardEvent('keydown', {key, bubbles:true, cancelable:true, ...options}));

@@ -66,12 +66,16 @@ export function ArticleActions({ article, archived, busy, moveArticle, confirmDe
       <div ref={menu} id={id} className="article-menu" role="menu" aria-label="Article actions" popover="auto"
         onToggle={event => { if (event.newState === "open") positionMenu(); }} onKeyDown={navigateMenu}>
         <button type="button" role="menuitem" onClick={move}>
-          {archived ? "Move to Library" : "Archive"}
+          <span>{archived ? "Move to Library" : "Archive"}</span>
+          <kbd aria-hidden="true">e</kbd>
         </button>
         <button type="button" role="menuitem" className="text-red-600 dark:text-red-400" onClick={() => {
           menu.current?.hidePopover();
           if (trigger.current) confirmDelete(article, trigger.current);
-        }}>Delete</button>
+        }}>
+          <span>Delete</span>
+          <kbd aria-hidden="true">#</kbd>
+        </button>
       </div>
       {error && <p className="article-action-error" role="alert">{error}</p>}
     </div>
