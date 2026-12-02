@@ -47,8 +47,16 @@ let failSave = true;
 let failDelete = true;
 let failArchive = true;
 let failArticleDelete = true;
+let failSearch = true;
+let resolveSlowSearch;
 let listState = 'error';
 window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
+  if (cmd === 'search_articles') {
+    if (args.query === 'slow') return new Promise(resolve => { resolveSlowSearch = resolve; });
+    if (args.query === 'retry' && failSearch) { failSearch = false; throw 'Search failed'; }
+    if (args.query === 'phrase' || args.query === 'retry') return rows.filter(row => ['1', '3'].includes(row.id));
+    return [];
+  }
   if (cmd === 'list_articles') {
     if (listState === 'error') throw 'Library unavailable';
     return listState === 'empty' ? [] : rows.filter(row => row.archived === args.archived);
@@ -231,7 +239,7 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   check(scroll.scrollTop > 0 && close().getBoundingClientRect().top >= 0, 'Navigation at article end');
   if (wide) {
     const top = find('article pre').getBoundingClientRect().top;
-    const focus = find('[aria-pressed]');
+    const focus = find('.focus-toggle');
     const toolbarGap = () => focus.getBoundingClientRect().left - close().getBoundingClientRect().right;
     check(toolbarGap() >= 0 && toolbarGap() <= 8, 'Focus sits beside Close');
     focus.dispatchEvent(new KeyboardEvent('keydown', {key:'F11', bubbles:true, cancelable:true}));
@@ -405,6 +413,45 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   press('#', {shiftKey:true});
   check(!find('dialog[open]') && link(1), 'Typing keys in Add Article leaves articles alone');
   button('Cancel').click();
+  await wait(() => !find('input'));
+  rows.find(row => row.id === '3').archived = true;
+  press('/');
+  const field = () => find('input[aria-label="Search saved articles"]');
+  await wait(() => field() && document.activeElement === field());
+  const searchFor = text => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field(), text);
+    field().dispatchEvent(new Event('input', {bubbles:true}));
+  };
+  searchFor('slow');
+  await wait(() => resolveSlowSearch);
+  searchFor('phrase');
+  await wait(() => link(1) && link(3) && !link(0));
+  resolveSlowSearch([rows[0]]);
+  await frame();
+  check(!link(0), 'A late search response cannot replace the latest results');
+  check(link(3).textContent.includes('Archived'), 'Archived result is labeled');
+  press('Enter');
+  check(document.activeElement === link(1), 'Enter in the search field focuses the first result');
+  press('j');
+  check(document.activeElement === link(3), 'j navigates search results');
+  press('Enter');
+  await wait(() => location.pathname === '/archive/read/3' && readerActions());
+  check(field().value === 'phrase' && visible(find('.library-pane')) === wide,
+        'Opening a result preserves the query and wide explorer');
+  press('Escape');
+  await wait(() => location.pathname === '/archive' && document.activeElement === link(3));
+  press('e');
+  await wait(() => !link(3)?.textContent.includes('Archived') && link(3)?.getAttribute('href') === '/read/3');
+  field().focus();
+  searchFor('missing');
+  await wait(() => find('.library-list').textContent.includes('No matching articles.'));
+  searchFor('retry');
+  await wait(() => find('.library-list [role="alert"]')?.textContent === 'Search failed');
+  button('Retry').click();
+  await wait(() => link(3));
+  field().focus();
+  press('Escape');
+  await wait(() => !field());
   return innerWidth + 'px passed';
 })().then(value => window.webkit.messageHandlers.result.postMessage(value),
           err => window.webkit.messageHandlers.result.postMessage(String(err)));

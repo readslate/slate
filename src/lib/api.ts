@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { ArticleDTO, ArticleListItem, Endpoint, Highlight } from "./article";
+import type { ArticleDTO, ArticleListItem, ArticleSearchResult, Endpoint, Highlight } from "./article";
 
 export type { ArticleDTO, ArticleListItem } from "./article";
 
@@ -15,6 +15,7 @@ export const appApi = {
     invoke<Highlight>("create_highlight", { articleId, start, end }),
   deleteHighlight: (articleId: string, highlightId: string) =>
     invoke<void>("delete_highlight", { articleId, highlightId }),
+  searchArticles: (query: string) => invoke<ArticleSearchResult[]>("search_articles", { query }),
   listArticles: (archived: boolean) => invoke<ArticleListItem[]>("list_articles", { archived }),
   setArticleArchived: (articleId: string, archived: boolean) =>
     invoke<void>("set_article_archived", { articleId, archived }),

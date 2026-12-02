@@ -43,6 +43,13 @@ pub struct Article {
     archived: bool,
 }
 
+#[derive(Serialize)]
+pub struct SearchResult {
+    #[serde(flatten)]
+    article: ArticleListItem,
+    archived: bool,
+}
+
 pub struct Library {
     db: Connection,
 }
@@ -78,18 +85,48 @@ impl Library {
              FROM articles WHERE (archived_at IS NOT NULL) = ?1
              ORDER BY COALESCE(archived_at, created_at) DESC, id DESC",
         )?;
-        let rows = statement.query_map([archived], |row| {
-            let seconds: i64 = row.get(5)?;
-            Ok(ArticleListItem {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                description: text(row, 2)?,
-                url: row.get(3)?,
-                created_at: row.get(4)?,
-                reading_time: (seconds + 59) / 60,
-            })
-        })?;
+        let rows = statement.query_map([archived], list_item)?;
         rows.collect()
+    }
+
+    pub fn search(&self, query: &str) -> rusqlite::Result<Vec<SearchResult>> {
+        let query = search_text(query);
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut statement = self.db.prepare(
+            "SELECT a.id, a.title, a.description, a.url, a.created_at, a.reading_time_seconds,
+                    a.archived_at IS NOT NULL, p.name, a.content_text
+             FROM articles a LEFT JOIN publishers p ON p.id = a.publisher_id
+             ORDER BY a.created_at DESC, a.id DESC",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut metadata_matches = Vec::new();
+        let mut body_matches = Vec::new();
+        while let Some(row) = rows.next()? {
+            let title: &str = row.get_ref(1)?.as_str()?;
+            let url: &str = row.get_ref(3)?.as_str()?;
+            let publisher: Option<String> = row.get(7)?;
+            let matches_metadata = search_text(title).contains(&query)
+                || publisher.is_some_and(|name| search_text(&name).contains(&query))
+                || url::Url::parse(url).ok().is_some_and(|url| {
+                    url.host_str()
+                        .is_some_and(|host| search_text(host).contains(&query))
+                });
+            let matches = if matches_metadata {
+                &mut metadata_matches
+            } else if search_text(row.get_ref(8)?.as_str()?).contains(&query) {
+                &mut body_matches
+            } else {
+                continue;
+            };
+            matches.push(SearchResult {
+                article: list_item(row)?,
+                archived: row.get(6)?,
+            });
+        }
+        metadata_matches.extend(body_matches);
+        Ok(metadata_matches)
     }
 
     pub fn get(&self, id: &str) -> rusqlite::Result<Option<Article>> {
@@ -243,6 +280,25 @@ pub fn sql_error(error: rusqlite::Error) -> String {
     format!("Access library: {error}")
 }
 
+fn search_text(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+fn list_item(row: &Row<'_>) -> rusqlite::Result<ArticleListItem> {
+    let seconds: i64 = row.get(5)?;
+    Ok(ArticleListItem {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        description: text(row, 2)?,
+        url: row.get(3)?,
+        created_at: row.get(4)?,
+        reading_time: (seconds + 59) / 60,
+    })
+}
+
 fn text(row: &Row<'_>, index: usize) -> rusqlite::Result<String> {
     Ok(row.get::<_, Option<String>>(index)?.unwrap_or_default())
 }
@@ -303,6 +359,42 @@ mod tests {
     use super::*;
     use crate::extract;
     use url::Url;
+
+    #[test]
+    fn searches_saved_titles_sites_and_bodies_including_archive() {
+        let library = Library::open(Path::new(":memory:")).unwrap();
+        library.db.execute_batch(
+            "INSERT INTO publishers (id, name, normalized_name, created_at, updated_at)
+             VALUES ('site', 'Café Journal', 'café journal', '2026-01-01', '2026-01-01');
+             INSERT INTO articles (id, title, url, publisher_id, content_html, content_text,
+                                   created_at, updated_at, fetched_at, archived_at)
+             VALUES ('title', 'Café 100%', 'https://example.org/a', NULL, '', 'body',
+                     '2026-01-01', '2026-01-01', '2026-01-01', NULL),
+                    ('site', 'Article', 'https://example.org/b', 'site', '', 'body',
+                     '2026-01-02', '2026-01-02', '2026-01-02', '2026-01-04'),
+                    ('legacy', 'Older article', 'https://example.test/c', NULL, '<p>Saved</p>', 'A CAFÉ
+100% phrase',
+                     '2026-01-03', '2026-01-03', '2026-01-03', NULL);",
+        ).unwrap();
+        let results = library.search(" CAFÉ ").unwrap();
+        assert_eq!(
+            results
+                .iter()
+                .map(|item| item.article.id.as_str())
+                .collect::<Vec<_>>(),
+            ["site", "title", "legacy"]
+        );
+        assert!(results[0].archived);
+        assert_eq!(library.search("café  100%").unwrap().len(), 2);
+        assert_eq!(
+            library.search("EXAMPLE.TEST").unwrap()[0].article.id,
+            "legacy"
+        );
+        for term in ["%", "_", "   ", "org/b"] {
+            let count = if term == "%" { 2 } else { 0 };
+            assert_eq!(library.search(term).unwrap().len(), count);
+        }
+    }
 
     #[test]
     fn saves_documents_and_deduplicates_canonical_urls() {

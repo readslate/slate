@@ -36,7 +36,7 @@ Keyboard-centric navigation is an important UX direction, but individual shortcu
 
 ## Current Baseline
 
-Users can save articles from URLs and read them from a local SQLite library. They can move articles between Library and Archive or permanently delete them. The Tauri backend reads the versioned article document format. The React reader renders structured blocks and retains a sanitized HTML fallback for older saved articles. Readers can save, revisit, and remove passage highlights in structured articles.
+Users can save articles from URLs and read them from a local SQLite library. They can search saved articles by title, site, or body across Library and Archive, move articles between the two collections, or permanently delete them. The Tauri backend reads the versioned article document format. The React reader renders structured blocks and retains a sanitized HTML fallback for older saved articles. Readers can save, revisit, and remove passage highlights in structured articles.
 
 Update this section when the baseline materially changes.
 

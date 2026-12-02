@@ -6,6 +6,7 @@ import { LibraryItem } from "@/components/library-item";
 import { AddArticleDialog } from "@/components/add-article-dialog";
 import { Icon, Sidebar } from "@/components/sidebar";
 import { appApi, errorMessage, type ArticleListItem } from "@/lib/api";
+import { useArticleSearch } from "@/lib/use-article-search";
 import { Outlet, useMatch, useNavigate } from "react-router-dom";
 
 export default function Workspace() {
@@ -20,6 +21,11 @@ export default function Workspace() {
   const listError = list?.archived === archived ? list.error : undefined;
   const lastRequest = useRef(0);
   const [addOpen, setAddOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const search = useArticleSearch(searchOpen);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const focusSearch = useRef(false);
+  const [searchFocusRequest, setSearchFocusRequest] = useState(0);
 
   const load = useCallback(async (isArchived: boolean) => {
     const request = ++lastRequest.current;
@@ -57,6 +63,25 @@ export default function Workspace() {
   const currentView = useRef({ articleId, archived, home, articles });
   const focused = Boolean(articleId && focus);
 
+  function openSearch() {
+    focusSearch.current = true;
+    setSearchFocusRequest(request => request + 1);
+    setFocus(false);
+    setSearchOpen(true);
+    reader.current?.querySelector<HTMLButtonElement>('[aria-label="Close highlights"]')?.click();
+    if (articleId && window.matchMedia("(width < 960px)").matches) navigate(home);
+    else if (searchInput.current?.getClientRects().length) {
+      searchInput.current.focus();
+      focusSearch.current = false;
+    }
+  }
+
+  function closeSearch() {
+    focusSearch.current = false;
+    setSearchOpen(false);
+    search.setQuery("");
+  }
+
   useLayoutEffect(() => {
     currentView.current = { articleId, archived, home, articles };
   }, [articleId, archived, home, articles]);
@@ -77,6 +102,13 @@ export default function Workspace() {
     if (row) row.scrollIntoView({ block: "nearest" });
     lastArticle.current = articleId;
   }, [articleId, articles, focused]);
+
+  useLayoutEffect(() => {
+    if (focusSearch.current && searchInput.current?.getClientRects().length) {
+      searchInput.current.focus();
+      focusSearch.current = false;
+    }
+  }, [searchOpen, articleId, focused, searchFocusRequest]);
 
   useLayoutEffect(() => {
     if (deleteTarget || helpOpen || !returnFocus.current) return;
@@ -115,7 +147,7 @@ export default function Workspace() {
     return () => narrow.removeEventListener("change", exitOnNarrow);
   }, [focus]);
 
-  async function updateArticle(id: string, operation: () => Promise<void>) {
+  async function updateArticle(id: string, operation: () => Promise<void>, deleting = false) {
     if (pending.current) return;
     const origin = currentView.current;
     pending.current = true;
@@ -124,16 +156,19 @@ export default function Workspace() {
       await operation();
       const view = currentView.current;
       if (view.home === origin.home) {
-        const index = view.articles?.findIndex(article => article.id === id) ?? -1;
+        const index = searchOpen
+          ? search.items.findIndex(article => article.id === id)
+          : view.articles?.findIndex(article => article.id === id) ?? -1;
         if (index >= 0 || view.articleId === id) {
           setList(current => current?.archived === view.archived
             ? { ...current, articles: current.articles.filter(article => article.id !== id) }
             : current);
-          setFocusAfterAction({ home: view.home, index: Math.max(0, index), id });
+          if (!searchOpen || deleting) setFocusAfterAction({ home: view.home, index: Math.max(0, index), id });
         }
       }
       if (view.articleId === id) navigate(view.home, { replace: true });
       void load(view.archived);
+      search.refresh(deleting ? id : undefined);
     } finally {
       pending.current = false;
       setBusy(false);
@@ -145,12 +180,16 @@ export default function Workspace() {
     setDeleteTarget({ ...article, trigger });
   }
 
-  const actions: ArticleActionHandlers = {
-    archived,
-    busy,
-    moveArticle: id => updateArticle(id, () => appApi.setArticleArchived(id, !archived)),
-    confirmDelete,
-  };
+  function articleActions(isArchived: boolean): ArticleActionHandlers {
+    return {
+      archived: isArchived,
+      busy,
+      moveArticle: id => updateArticle(id, () => appApi.setArticleArchived(id, !isArchived)),
+      confirmDelete,
+    };
+  }
+
+  const actions = articleActions(archived);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -159,8 +198,14 @@ export default function Workspace() {
           addOpen || deleteTarget || helpOpen || document.querySelector(":popover-open")) return;
 
       const active = document.activeElement;
-      if (!(active instanceof HTMLElement) || active.isContentEditable ||
-          active.closest("input, textarea, select, [role=textbox]")) return;
+      if (!(active instanceof HTMLElement)) return;
+      if (searchOpen && key === "Escape" && !event.repeat && library.current?.contains(active)) {
+        event.preventDefault();
+        closeSearch();
+        document.querySelector<HTMLButtonElement>('[aria-label="Search articles"]')?.focus();
+        return;
+      }
+      if (active.isContentEditable || active.closest("input, textarea, select, [role=textbox]")) return;
 
       const inList = library.current?.contains(active);
       const inReader = reader.current?.contains(active);
@@ -202,7 +247,10 @@ export default function Workspace() {
       }
       if (event.repeat) return;
 
-      if (key === "Enter" && inList && row?.dataset.articleId) {
+      if (key === "/") {
+        event.preventDefault();
+        openSearch();
+      } else if (key === "Enter" && inList && row?.dataset.articleId) {
         event.preventDefault();
         if (row.dataset.articleId === articleId) closeButton.current?.focus({ preventScroll: true });
         else {
@@ -221,7 +269,12 @@ export default function Workspace() {
         event.preventDefault();
         setShortcutError("");
         if (key === "#") confirmDelete({ id, title: target.dataset.articleTitle ?? "Untitled" }, active);
-        else void actions.moveArticle(id).catch(err => setShortcutError(errorMessage(err)));
+        else {
+          const membership = inReader ? archived : searchOpen
+            ? search.items.find(item => item.id === id)?.archived ?? archived
+            : archived;
+          void articleActions(membership).moveArticle(id).catch(err => setShortcutError(errorMessage(err)));
+        }
       }
     }
 
@@ -233,7 +286,7 @@ export default function Workspace() {
     if (!deleteTarget || pending.current) return;
     setDeleteError("");
     try {
-      await updateArticle(deleteTarget.id, () => appApi.deleteArticle(deleteTarget.id));
+      await updateArticle(deleteTarget.id, () => appApi.deleteArticle(deleteTarget.id), true);
       setDeleteTarget(undefined);
     } catch (err) {
       setDeleteError(errorMessage(err));
@@ -246,18 +299,52 @@ export default function Workspace() {
 
   return (
     <div className="workspace" data-reading={Boolean(articleId)} data-focus={focused}>
-      <Sidebar onAddClick={openAddDialog} archived={archived} />
+      <Sidebar onAddClick={openAddDialog} archived={archived} searching={searchOpen}
+        onSearch={openSearch} onCollection={closeSearch} />
       <section
         ref={library}
         className="library-pane"
-        aria-label={collection}
+        aria-label={searchOpen ? "Search" : collection}
       >
-        <header className="library-heading">
-          <h1 tabIndex={-1}>{collection}</h1>
-        </header>
+        {searchOpen ? (
+          <div className="border-b border-border p-2">
+            <input ref={searchInput} aria-label="Search saved articles" type="search" placeholder="Search articles…"
+              className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm focus:border-accent"
+              value={search.query} onChange={event => search.setQuery(event.target.value)}
+              onKeyDown={event => {
+                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  library.current?.querySelector<HTMLAnchorElement>("[data-article-id]")?.focus();
+                }
+              }} />
+          </div>
+        ) : (
+          <header className="library-heading">
+            <h1 tabIndex={-1}>{collection}</h1>
+          </header>
+        )}
         <div className="library-scroll" tabIndex={-1}>
           <div className="library-list">
-            {!articles ? (
+            {searchOpen ? (
+              <>
+                {search.error ? (
+                  <div className="space-y-2 p-3">
+                    <p role="alert" className="text-sm text-red-600 dark:text-red-400">{search.error}</p>
+                    <button className="toolbar-button" onClick={() => search.refresh()}>Retry</button>
+                  </div>
+                ) : search.items.length ? (
+                  <ul className="divide-y divide-border" aria-label="Search results" aria-busy={search.loading}>
+                    {search.items.map(item => (
+                      <LibraryItem key={item.id} item={item} actions={articleActions(item.archived)} showArchive />
+                    ))}
+                  </ul>
+                ) : (
+                  <p role="status" className="px-3 py-4 text-sm text-muted">
+                    {search.loading ? "Searching…" : search.term ? "No matching articles." : "Search by title, site, or article text."}
+                  </p>
+                )}
+              </>
+            ) : !articles ? (
               <p className="text-sm text-muted">Loading…</p>
             ) : listError ? (
               <div className="space-y-2">
@@ -314,7 +401,7 @@ export default function Workspace() {
       <AddArticleDialog
         open={addOpen}
         onClose={() => setAddOpen(false)}
-        onSaved={() => load(currentView.current.archived)}
+        onSaved={() => { void load(currentView.current.archived); search.refresh(); }}
       />
     </div>
   );
