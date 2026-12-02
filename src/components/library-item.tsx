@@ -11,10 +11,10 @@ function siteName(url: string) {
   }
 }
 
-export function LibraryItem({ item, actions }: { item: ArticleListItem; actions: ArticleActionHandlers }) {
+export function LibraryItem({ item, actions, showArchive = false }: { item: ArticleListItem; actions: ArticleActionHandlers; showArchive?: boolean }) {
   const site = siteName(item.url);
   const readTime = formatReadTime(item.readingTime);
-  const metadata = [site, readTime && `${readTime} read`, formatSavedAge(item.createdAt)]
+  const metadata = [site, readTime && `${readTime} read`, formatSavedAge(item.createdAt), showArchive && actions.archived && "Archived"]
     .filter(Boolean)
     .join(" · ");
   const title = item.title || site || "Untitled";

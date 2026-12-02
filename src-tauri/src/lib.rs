@@ -3,7 +3,7 @@ mod extract;
 mod library;
 
 use library::highlights::{Endpoint, Highlight};
-use library::{Article, ArticleListItem, Library};
+use library::{Article, ArticleListItem, Library, SearchResult};
 use std::sync::Mutex;
 use tauri::{Manager, State};
 use tauri_plugin_opener::OpenerExt;
@@ -49,6 +49,14 @@ async fn delete_highlight(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     state.with_library(|library| library.delete_highlight(&article_id, &highlight_id))
+}
+
+#[tauri::command]
+async fn search_articles(
+    query: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<SearchResult>, String> {
+    state.with_library(|library| library.search(&query).map_err(library::sql_error))
 }
 
 #[tauri::command]
@@ -158,6 +166,7 @@ pub fn run() {
             create_highlight,
             delete_highlight,
             list_articles,
+            search_articles,
             set_article_archived,
             delete_article,
             get_article,

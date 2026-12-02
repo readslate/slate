@@ -7,6 +7,10 @@ export interface ArticleListItem {
   readingTime: number;
 }
 
+export interface ArticleSearchResult extends ArticleListItem {
+  archived: boolean;
+}
+
 export interface ArticleDTO extends Omit<ArticleListItem, "readingTime"> {
   archived: boolean;
   publisher: string;

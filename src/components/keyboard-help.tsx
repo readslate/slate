@@ -7,6 +7,7 @@ const shortcuts = [
   ["#", "Delete with confirmation"],
   ["F11", "Toggle reader focus mode on wide windows"],
   ["Escape", "Dismiss the active control or close the reader"],
+  ["/", "Search saved articles"],
   ["?", "Show keyboard shortcuts"],
 ];
 

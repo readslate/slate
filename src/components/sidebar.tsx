@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 const paths = {
+  search: "M20 20l-4-4 M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0z",
   archive: "M4 4h16v4H4z M6 8v12h12V8 M10 12h4",
   trash: "M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v5 M14 11v5",
   library: "M4 4h3v16H4z M10 4h3v16h-3z M15 5l3-1 4 15-3 1z",
@@ -30,7 +31,13 @@ export function Icon({ name }: { name: keyof typeof paths | "more" }) {
   );
 }
 
-export function Sidebar({ onAddClick, archived }: { onAddClick: () => void; archived: boolean }) {
+export function Sidebar({ onAddClick, archived, searching, onSearch, onCollection }: {
+  onAddClick: () => void;
+  archived: boolean;
+  searching: boolean;
+  onSearch: () => void;
+  onCollection: () => void;
+}) {
   const [dark, setDark] = useState(() => {
     const saved = localStorage.getItem("theme");
     return saved ? saved === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -43,13 +50,17 @@ export function Sidebar({ onAddClick, archived }: { onAddClick: () => void; arch
 
   return (
     <nav className="app-rail" aria-label="App navigation">
-      <Link to="/" aria-current={archived ? undefined : "location"} className="rail-button" title="Library" aria-label="Library">
+      <Link to="/" onClick={onCollection} aria-current={!searching && !archived ? "location" : undefined} className="rail-button" title="Library" aria-label="Library">
         <Icon name="library" />
       </Link>
-      <Link to="/archive" aria-current={archived ? "location" : undefined} className="rail-button" title="Archive" aria-label="Archive">
+      <Link to="/archive" onClick={onCollection} aria-current={!searching && archived ? "location" : undefined} className="rail-button" title="Archive" aria-label="Archive">
         <Icon name="archive" />
       </Link>
-      <h1 className="mobile-library-title">{archived ? "Archive" : "Library"}</h1>
+      <h1 className="mobile-library-title truncate">{searching ? "Search" : archived ? "Archive" : "Library"}</h1>
+      <button type="button" className="rail-button" title="Search articles (/)" aria-label="Search articles"
+        aria-keyshortcuts="/" aria-pressed={searching} onClick={onSearch}>
+        <Icon name="search" />
+      </button>
       <button className="rail-button" title="Add article" aria-label="Add article" onClick={onAddClick}>
         <Icon name="add" />
       </button>
