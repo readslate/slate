@@ -3,16 +3,8 @@ import { articlePath, type ArticleListItem } from "@/lib/article";
 import { formatReadTime, formatSavedAge } from "@/lib/format";
 import { ArticleActions, type ArticleActionHandlers } from "./article-actions";
 
-function siteName(url: string) {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch {
-    return undefined;
-  }
-}
-
 export function LibraryItem({ item, actions, showArchive = false }: { item: ArticleListItem; actions: ArticleActionHandlers; showArchive?: boolean }) {
-  const site = siteName(item.url);
+  const site = item.site;
   const readTime = formatReadTime(item.readingTime);
   const metadata = [site, readTime && `${readTime} read`, formatSavedAge(item.createdAt), showArchive && actions.archived && "Archived"]
     .filter(Boolean)
@@ -30,9 +22,9 @@ export function LibraryItem({ item, actions, showArchive = false }: { item: Arti
           {title}
         </h2>
         {metadata && <p className="mt-1 wrap-anywhere text-xs leading-relaxed text-muted">{metadata}</p>}
-        {item.description && (
+        {item.excerpt && (
           <p className="mt-1 line-clamp-2 text-sm leading-relaxed text-muted">
-            {item.description}
+            {item.excerpt}
           </p>
         )}
       </NavLink>

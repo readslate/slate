@@ -98,11 +98,12 @@ function ArticleHeader({ article }: { article: ArticleDTO }) {
   const authors = article.authors?.length
     ? article.authors.join(", ")
     : undefined;
-  // Prefer the original publish date; fall back to when we saved it.
-  const date = formatDate(article.publishedAt) ?? formatDate(article.createdAt);
+  const publishedDate = formatDate(article.publishedAt);
+  const savedDate = formatDate(article.createdAt);
+  const date = publishedDate ?? (savedDate && `Saved ${savedDate}`);
   const readTime = formatReadTime(Math.ceil(article.readingTimeSeconds / 60));
 
-  const meta = [authors, article.publisher || undefined, date, readTime]
+  const meta = [authors, article.publisher || article.site, date, readTime]
     .filter(Boolean)
     .join(" · ");
 
