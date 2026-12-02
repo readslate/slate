@@ -5,6 +5,7 @@ const shortcuts = [
   ["Enter", "Open the focused article"],
   ["e", "Archive or move to Library"],
   ["#", "Delete with confirmation"],
+  ["F11", "Toggle reader focus mode on wide windows"],
   ["Escape", "Dismiss the active control or close the reader"],
   ["?", "Show keyboard shortcuts"],
 ];

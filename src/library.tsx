@@ -52,6 +52,7 @@ export default function Workspace() {
   const keyboardOpen = useRef<string | undefined>(undefined);
   const navigate = useNavigate();
   const closeButton = useRef<HTMLButtonElement>(null);
+  const focusButton = useRef<HTMLButtonElement>(null);
   const lastArticle = useRef<string | undefined>(undefined);
   const currentView = useRef({ articleId, archived, home, articles });
   const focused = Boolean(articleId && focus);
@@ -164,6 +165,15 @@ export default function Workspace() {
       const inList = library.current?.contains(active);
       const inReader = reader.current?.contains(active);
       const row = active.closest<HTMLAnchorElement>("[data-article-id]");
+
+      if (key === "F11" && focusButton.current?.getClientRects().length) {
+        event.preventDefault();
+        if (!event.repeat) {
+          setFocus(current => !current);
+          if (!inReader) focusButton.current.focus({ preventScroll: true });
+        }
+        return;
+      }
 
       if (key === "Escape" && inReader && articleId) {
         const closeHighlights = reader.current?.querySelector<HTMLButtonElement>('[aria-label="Close highlights"]');
@@ -280,7 +290,9 @@ export default function Workspace() {
               title="Close article (Esc)" aria-keyshortcuts="Escape" onClick={() => navigate(home)}>
               <Icon name="close" />
             </button>
-            <button className="toolbar-button focus-toggle" aria-pressed={focused} onClick={() => setFocus(!focus)}>
+            <button ref={focusButton} className="toolbar-button focus-toggle" aria-pressed={focused}
+              title={focused ? "Exit focus (F11)" : "Focus (F11)"} aria-keyshortcuts="F11"
+              onClick={() => setFocus(current => !current)}>
               <Icon name={focused ? "restore" : "focus"} /> {focused ? "Exit focus" : "Focus"}
             </button>
           </> }} />

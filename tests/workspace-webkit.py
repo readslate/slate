@@ -234,13 +234,14 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
     const focus = find('[aria-pressed]');
     const toolbarGap = () => focus.getBoundingClientRect().left - close().getBoundingClientRect().right;
     check(toolbarGap() >= 0 && toolbarGap() <= 8, 'Focus sits beside Close');
-    focus.click();
+    focus.dispatchEvent(new KeyboardEvent('keydown', {key:'F11', bubbles:true, cancelable:true}));
     await wait(() => !visible(pane));
+    check(focus.title === 'Exit focus (F11)', 'Focus tooltip shows F11');
     check(toolbarGap() >= 0 && toolbarGap() <= 8, 'Exit focus sits beside Close');
     check(Math.abs(find('article pre').getBoundingClientRect().top - top) < 2, 'Passage retained');
     check(!visible(rail) && !button('Show library'), 'Focus hides library controls');
     focus.focus();
-    window.webkit.messageHandlers.key.postMessage('Return');
+    window.webkit.messageHandlers.key.postMessage('F11');
     await wait(() => visible(pane));
     check(Math.abs(find('article pre').getBoundingClientRect().top - top) < 2, 'Exit focus retains passage');
     link(21).click();
