@@ -60,18 +60,22 @@ export function ArticleActions({ article, archived, busy, moveArticle, confirmDe
     <div className="article-actions">
       <button ref={trigger} type="button" className="toolbar-button size-8"
         aria-label={`Actions for ${article.title}`} title="Article actions" aria-haspopup="menu" popoverTarget={id}
-        disabled={busy}>
+        data-action-article={article.id} data-article-title={article.title} disabled={busy}>
         <Icon name="more" />
       </button>
       <div ref={menu} id={id} className="article-menu" role="menu" aria-label="Article actions" popover="auto"
         onToggle={event => { if (event.newState === "open") positionMenu(); }} onKeyDown={navigateMenu}>
         <button type="button" role="menuitem" onClick={move}>
-          {archived ? "Move to Library" : "Archive"}
+          <span>{archived ? "Move to Library" : "Archive"}</span>
+          <kbd aria-hidden="true">e</kbd>
         </button>
         <button type="button" role="menuitem" className="text-red-600 dark:text-red-400" onClick={() => {
           menu.current?.hidePopover();
           if (trigger.current) confirmDelete(article, trigger.current);
-        }}>Delete</button>
+        }}>
+          <span>Delete</span>
+          <kbd aria-hidden="true">#</kbd>
+        </button>
       </div>
       {error && <p className="article-action-error" role="alert">{error}</p>}
     </div>
