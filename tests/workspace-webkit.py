@@ -34,7 +34,7 @@ class Assets(SimpleHTTPRequestHandler):
 SCRIPT = """
 const rows = Array.from({length: 50}, (_, i) => ({
   id: String(i), title: 'Article ' + i, url: 'https://example.test/' + i, archived: false,
-  createdAt: new Date().toISOString(), description: 'An excerpt. '.repeat(40), readingTime: 5
+  createdAt: new Date().toISOString(), site: 'example.test', excerpt: 'An excerpt. '.repeat(40), readingTime: 5
 }));
 const paragraph = 'A paragraph of sample prose for testing the width of the reading column. '.repeat(4);
 const blocks = Array.from({length: 60}, (_, i) => ({
@@ -95,7 +95,9 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   if (cmd === 'get_article') {
     const row = rows.find(row => row.id === args.id);
     if (!row || row.id === '24') throw 'Article not found';
-    return {...row, document: row.id === '21' ? null : {blocks}, contentHtml:'<p>Legacy text</p>'};
+    return {...row, description: row.id === '21' ? 'A source subtitle.' : '', publisher: row.id === '21' ? 'Journal' : '',
+      publishedAt: row.id === '21' ? '2026-01-01T12:00:00Z' : null,
+      readingTimeSeconds: 300, document: row.id === '21' ? null : {blocks}, contentHtml:'<p>Legacy text</p>'};
   }
 }};
 (async () => {
@@ -149,6 +151,10 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   }
   link(20).click();
   await wait(() => find('article pre'));
+  const articleHeader = find('.reader-page header');
+  check(articleHeader.textContent.includes('example.test') && articleHeader.textContent.includes('Saved '),
+        'Reader falls back to site and labels its saved date');
+  check(!articleHeader.textContent.includes('An excerpt.'), 'List excerpt does not become a reader subtitle');
   await document.fonts.ready;
   const prose = find('.reader-content p');
   const selection = getSelection();
@@ -255,6 +261,9 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
     link(21).click();
     await wait(() => find('article')?.textContent.includes('Legacy text'));
     check(!find('.reader-scroll').scrollTop && !button('Highlights'), 'Legacy article opens at its beginning');
+    check(find('.reader-page header').textContent.includes('A source subtitle.') &&
+          find('.reader-page header').textContent.includes('Journal') &&
+          !find('.reader-page header').textContent.includes('Saved '), 'Reader shows source subtitle, publisher, and publication date');
     button('Focus').click();
     await wait(() => !visible(pane));
     check(link(21).getAttribute('aria-current') === 'page', 'Selected row');

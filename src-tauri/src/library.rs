@@ -1,5 +1,11 @@
 pub mod highlights;
-use crate::{document::Document, extract::Extracted};
+use crate::{
+    document::{Block, Document},
+    extract::{
+        metadata::{author_name, description_text, hostname, normalize, usable},
+        Extracted,
+    },
+};
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 use serde::Serialize;
@@ -14,7 +20,8 @@ const SCHEMA_VERSION: i64 = 2;
 pub struct ArticleListItem {
     id: String,
     title: String,
-    description: String,
+    excerpt: String,
+    site: String,
     url: String,
     created_at: String,
     reading_time: i64,
@@ -29,6 +36,7 @@ pub struct Article {
     title: String,
     description: String,
     publisher: String,
+    site: String,
     authors: Vec<String>,
     tags: Vec<String>,
     published_at: Option<String>,
@@ -81,11 +89,11 @@ impl Library {
 
     pub fn list(&self, archived: bool) -> rusqlite::Result<Vec<ArticleListItem>> {
         let mut statement = self.db.prepare(
-            "SELECT id, title, description, url, created_at, reading_time_seconds
+            "SELECT id, title, description, url, created_at, reading_time_seconds, document_json, content_text
              FROM articles WHERE (archived_at IS NOT NULL) = ?1
              ORDER BY COALESCE(archived_at, created_at) DESC, id DESC",
         )?;
-        let rows = statement.query_map([archived], list_item)?;
+        let rows = statement.query_map([archived], |row| list_item(row, 6, 7))?;
         rows.collect()
     }
 
@@ -96,7 +104,7 @@ impl Library {
         }
         let mut statement = self.db.prepare(
             "SELECT a.id, a.title, a.description, a.url, a.created_at, a.reading_time_seconds,
-                    a.archived_at IS NOT NULL, p.name, a.content_text
+                    a.archived_at IS NOT NULL, p.name, a.content_text, a.document_json
              FROM articles a LEFT JOIN publishers p ON p.id = a.publisher_id
              ORDER BY a.created_at DESC, a.id DESC",
         )?;
@@ -121,7 +129,7 @@ impl Library {
                 continue;
             };
             matches.push(SearchResult {
-                article: list_item(row)?,
+                article: list_item(row, 9, 8)?,
                 archived: row.get(6)?,
             });
         }
@@ -134,11 +142,18 @@ impl Library {
             {AUTHORS}, {TAGS}, a.published_at, a.modified_at, a.content_html, a.document_json, a.word_count,
             a.reading_time_seconds, a.status, a.language, a.created_at, a.archived_at IS NOT NULL FROM articles a
             LEFT JOIN publishers p ON p.id = a.publisher_id WHERE a.id = ?1"), [id], |row| {
+            let url: String = row.get(1)?;
+            let site = source_host(&url);
+            let document = row.get::<_, Option<String>>(11)?.as_deref().and_then(Document::from_json);
+            let title = display_title(&text(row, 3)?, document.as_ref(), &site);
+            let description = description_text(&text(row, 4)?, &title).unwrap_or_default();
+            let publisher = normalize(&text(row, 5)?);
             Ok(Article {
-                id: row.get(0)?, url: row.get(1)?, canonical_url: text(row, 2)?, title: row.get(3)?,
-                description: text(row, 4)?, publisher: text(row, 5)?, authors: names(row, 6)?, tags: names(row, 7)?,
+                id: row.get(0)?, url, canonical_url: text(row, 2)?, title,
+                description, publisher: if usable(&publisher) { publisher } else { String::new() }, site,
+                authors: names(row, 6)?.into_iter().filter_map(author_name).collect(), tags: names(row, 7)?,
                 published_at: row.get(8)?, modified_at: row.get(9)?, content_html: row.get(10)?,
-                document: row.get::<_, Option<String>>(11)?.as_deref().and_then(Document::from_json),
+                document,
                 word_count: row.get(12)?, reading_time_seconds: row.get(13)?, status: row.get(14)?,
                 language: text(row, 15)?, created_at: row.get(16)?, archived: row.get(17)?,
             })
@@ -287,13 +302,110 @@ fn search_text(text: &str) -> String {
         .to_lowercase()
 }
 
-fn list_item(row: &Row<'_>) -> rusqlite::Result<ArticleListItem> {
+fn source_host(url: &str) -> String {
+    url::Url::parse(url)
+        .map(|url| hostname(&url))
+        .unwrap_or_default()
+}
+
+fn display_title(stored: &str, document: Option<&Document>, site: &str) -> String {
+    let title = normalize(stored);
+    if usable(&title) {
+        return title;
+    }
+    if let Some(heading) = document
+        .and_then(|doc| doc.blocks.first())
+        .filter(|block| block.kind == "heading" && usable(&block.text))
+    {
+        return normalize(&heading.text);
+    }
+    if site.is_empty() {
+        "Untitled".into()
+    } else {
+        site.to_owned()
+    }
+}
+
+fn first_paragraph(blocks: &[Block]) -> Option<&str> {
+    for block in blocks {
+        if block.kind == "paragraph"
+            && block.text.chars().any(char::is_alphabetic)
+            && usable(&block.text)
+            && block.inlines.iter().any(|inline| {
+                inline.kind == "text"
+                    && !inline.marks.iter().any(|mark| mark == "code")
+                    && inline.text.chars().any(char::is_alphabetic)
+            })
+        {
+            return Some(&block.text);
+        }
+        if let Some(paragraph) = first_paragraph(&block.children) {
+            return Some(paragraph);
+        }
+    }
+    None
+}
+
+fn excerpt(value: &str) -> String {
+    const LIMIT: usize = 200;
+    let value = normalize(value);
+    let Some((end, _)) = value.char_indices().nth(LIMIT - 1) else {
+        return value;
+    };
+    if value.chars().count() <= LIMIT {
+        return value;
+    }
+    let prefix = &value[..end];
+    let boundary = value[end..]
+        .starts_with(' ')
+        .then_some(prefix)
+        .or_else(|| prefix.rsplit_once(' ').map(|(part, _)| part))
+        .unwrap_or(prefix);
+    format!("{boundary}…")
+}
+
+fn list_item(
+    row: &Row<'_>,
+    document_column: usize,
+    text_column: usize,
+) -> rusqlite::Result<ArticleListItem> {
+    let url: String = row.get(3)?;
+    let site = source_host(&url);
+    let stored_title = normalize(&text(row, 1)?);
+    let missing_title = !usable(&stored_title);
+    let stored_description = text(row, 2)?;
+    let mut title = display_title(&stored_title, None, &site);
+    let mut description = description_text(&stored_description, &title);
+    let document = if missing_title || description.is_none() {
+        row.get::<_, Option<String>>(document_column)?
+            .as_deref()
+            .and_then(Document::from_json)
+    } else {
+        None
+    };
+    if missing_title {
+        title = display_title(&stored_title, document.as_ref(), &site);
+        description = description_text(&stored_description, &title);
+    }
+    let excerpt = if let Some(description) = description {
+        excerpt(&description)
+    } else if let Some(document) = &document {
+        excerpt(first_paragraph(&document.blocks).unwrap_or_default())
+    } else {
+        let body: &str = row.get_ref(text_column)?.as_str()?;
+        excerpt(
+            body.split("\n\n")
+                .find(|part| usable(part) && part.chars().any(char::is_alphabetic))
+                .unwrap_or_default(),
+        )
+    };
     let seconds: i64 = row.get(5)?;
     Ok(ArticleListItem {
         id: row.get(0)?,
-        title: row.get(1)?,
-        description: text(row, 2)?,
-        url: row.get(3)?,
+        title,
+        excerpt,
+        site,
+        url,
         created_at: row.get(4)?,
         reading_time: (seconds + 59) / 60,
     })
@@ -359,6 +471,46 @@ mod tests {
     use super::*;
     use crate::extract;
     use url::Url;
+
+    #[test]
+    fn derives_list_excerpts_without_changing_saved_documents_or_reader_subtitles() {
+        let mut library = Library::open(Path::new(":memory:")).unwrap();
+        let url = Url::parse("https://www.notebook.test/notes/backups").unwrap();
+        let source = include_str!("../tests/fixtures/sparse-blog.html");
+        let saved = library
+            .save(url.as_str(), extract::article(source, &url).unwrap())
+            .unwrap();
+        let document = serde_json::to_string(&saved.document).unwrap();
+        assert!(saved.description.is_empty());
+        let item = library.list(false).unwrap().remove(0);
+        assert_eq!(item.site, "notebook.test");
+        assert_eq!(
+            item.excerpt,
+            "Backups count when you have verified a restore."
+        );
+        library.set_archived(&saved.id, true).unwrap();
+        assert_eq!(library.list(true).unwrap()[0].excerpt, item.excerpt);
+        let result = library.search("verified a restore").unwrap().remove(0);
+        assert_eq!(result.article.excerpt, item.excerpt);
+        let reopened = library.get(&saved.id).unwrap().unwrap();
+        assert_eq!(serde_json::to_string(&reopened.document).unwrap(), document);
+        assert!(reopened.description.is_empty());
+
+        library.db.execute(
+            "INSERT INTO articles (id, url, title, content_html, content_text, created_at, updated_at, fetched_at)
+             VALUES ('legacy', 'https://www.legacy.test/a', '', '<p>Saved</p>', 'A usable legacy passage.',
+                     '2026-01-01', '2026-01-01', '2026-01-01')",
+            [],
+        ).unwrap();
+        let legacy = library.list(false).unwrap().remove(0);
+        assert_eq!(legacy.title, "legacy.test");
+        assert_eq!(legacy.excerpt, "A usable legacy passage.");
+        let full = "文".repeat(201);
+        let clipped = excerpt(&full);
+        assert_eq!(clipped.chars().count(), 200);
+        assert!(clipped.ends_with('…'));
+        assert_eq!(excerpt(&"文".repeat(200)).chars().last(), Some('文'));
+    }
 
     #[test]
     fn searches_saved_titles_sites_and_bodies_including_archive() {

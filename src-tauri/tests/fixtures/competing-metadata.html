@@ -1,0 +1,25 @@
+<!doctype html>
+<html>
+<head>
+  <title>Generic site title</title>
+  <link rel="canonical" href="/posts/this-one">
+  <meta property="og:description" content="A description from the page metadata.">
+  <meta property="og:site_name" content="Journal">
+  <script type="application/ld+json">{broken JSON</script>
+  <script type="application/ld+json">
+    {"@graph": [
+      {"@type":"WebPage","name":"Journal home","description":"Unrelated page description","datePublished":"2020-01-01"},
+      {"@type":"BlogPosting","url":"/posts/another","headline":"Wrong post","author":{"name":"Wrong author"}},
+      {"@type":"BlogPosting","mainEntityOfPage":{"@id":"/posts/this-one"},"headline":"The right post",
+       "author":[{"name":"Ada Kim"},"https://journal.test/profile"],"datePublished":"invalid"}
+    ]}
+  </script>
+</head>
+<body>
+  <article>
+    <h1>The right post</h1>
+    <p>An actual short article with sparse metadata.</p>
+    <time datetime="2025-01-01">A date mentioned in the article</time>
+  </article>
+</body>
+</html>

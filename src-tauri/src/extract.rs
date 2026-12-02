@@ -4,7 +4,7 @@ use scraper::{ElementRef, Html, Node, Selector};
 use std::time::Duration;
 use url::Url;
 
-mod metadata;
+pub(crate) mod metadata;
 use metadata::Metadata;
 
 const MIN_TEXT: usize = 120;
@@ -64,44 +64,84 @@ pub async fn fetch(client: &reqwest::Client, url: Url) -> Result<(String, Url), 
 
 pub fn article(source: &str, base: &Url) -> Result<Extracted, String> {
     let page = Html::parse_document(source);
-    let metadata = Metadata::read(&page, base);
-    let root = article_root(&page).ok_or("Could not find article content")?;
-    // Keep recursive normalization bounded for malformed source markup.
-    let mut depth = 0;
-    for edge in root.traverse() {
-        match edge {
-            Edge::Open(_) => {
-                depth += 1;
-                if depth > MAX_DOM_DEPTH {
-                    return Err("Article HTML is nested too deeply".into());
+    let structured = Metadata::structured(&page);
+    for root in article_roots(&page) {
+        let mut depth = 0;
+        let mut too_deep = false;
+        for edge in root.traverse() {
+            match edge {
+                Edge::Open(_) => {
+                    depth += 1;
+                    if depth > MAX_DOM_DEPTH {
+                        too_deep = true;
+                        break;
+                    }
                 }
+                Edge::Close(_) => depth -= 1,
             }
-            Edge::Close(_) => depth -= 1,
         }
+        if too_deep {
+            continue;
+        }
+        let mut html = String::new();
+        for child in root.children() {
+            normalize(child, base, &mut html);
+        }
+        let normalized = Html::parse_fragment(&html);
+        let mut blocks = flow(*normalized.root_element(), true);
+        if blocks.is_empty() {
+            continue;
+        }
+        let metadata = Metadata::read(&page, root, base, &structured);
+        let semantic = metadata.article_entity
+            || std::iter::once(root)
+                .chain(root.ancestors().filter_map(ElementRef::wrap))
+                .any(|element| element.value().name() == "article");
+        let (body_length, has_prose) = readable_body(&blocks);
+        if body_length < MIN_TEXT && !(semantic && has_prose) {
+            continue;
+        }
+        if blocks.first().is_some_and(|first| {
+            first.kind == "heading" && title_key(&first.text) == title_key(&metadata.title)
+        }) {
+            blocks.remove(0);
+        }
+        let document = Document::new(blocks);
+        let text = document.plain_text();
+        let document = document.valid().then_some(document);
+        return Ok(Extracted {
+            metadata,
+            html,
+            text,
+            document,
+        });
     }
-    let mut html = String::new();
-    for child in root.children() {
-        normalize(child, base, &mut html);
+    Err("Could not find readable article content".into())
+}
+
+fn readable_body(blocks: &[Block]) -> (usize, bool) {
+    let mut length = 0;
+    let mut prose = false;
+    for block in blocks {
+        if matches!(
+            block.kind.as_str(),
+            "paragraph" | "list_item" | "table_cell" | "code"
+        ) {
+            let plain_text = block.inlines.is_empty()
+                || block
+                    .inlines
+                    .iter()
+                    .any(|inline| inline.kind == "text" && metadata::usable(&inline.text));
+            if plain_text && metadata::usable(&block.text) {
+                length += block.text.chars().count();
+                prose |= block.kind == "paragraph";
+            }
+        }
+        let (child_length, child_prose) = readable_body(&block.children);
+        length += child_length;
+        prose |= child_prose;
     }
-    let normalized = Html::parse_fragment(&html);
-    let mut blocks = flow(*normalized.root_element(), true);
-    if blocks.first().is_some_and(|first| {
-        first.kind == "heading" && title_key(&first.text) == title_key(&metadata.title)
-    }) {
-        blocks.remove(0);
-    }
-    let document = Document::new(blocks);
-    let text = document.plain_text();
-    if text.len() < MIN_TEXT {
-        return Err("Could not find article content".into());
-    }
-    let document = document.valid().then_some(document);
-    Ok(Extracted {
-        metadata,
-        html,
-        text,
-        document,
-    })
+    (length, prose)
 }
 
 fn title_key(title: &str) -> String {
@@ -132,42 +172,24 @@ fn attributes(element: ElementRef<'_>) -> String {
 }
 
 fn in_chrome(element: ElementRef<'_>) -> bool {
-    element
-        .ancestors()
-        .any(|parent| matches!(element_name(parent), "nav" | "aside" | "footer" | "header"))
+    noisy(element)
+        || element
+            .ancestors()
+            .filter_map(ElementRef::wrap)
+            .take_while(|ancestor| ancestor.value().name() != "body")
+            .any(noisy)
 }
 
-fn article_root(page: &Html) -> Option<ElementRef<'_>> {
-    let links = select("a");
-    let paragraphs = select("p");
-    let headings = select("h1,h2,h3,h4,h5,h6");
-    let code = select("pre");
-    let images = select("img");
+fn article_roots(page: &Html) -> Vec<ElementRef<'_>> {
     let mut candidates = Vec::new();
-    let mut fallback = None;
-    let mut best_length = 0;
+    let mut fallbacks = Vec::new();
     for element in page.select(&select("article, main, [role=main], div, section")) {
         if in_chrome(element) {
             continue;
         }
-        let text: String = element.text().collect();
-        let len = text.trim().len();
+        let (len, density, score) = body_score(element);
         if len == 0 {
             continue;
-        }
-        let link_len: usize = element
-            .select(&links)
-            .flat_map(|link| link.text())
-            .map(str::len)
-            .sum();
-        let density = (link_len as f64 / len as f64).min(1.0);
-        if len >= MIN_TEXT
-            && len > best_length
-            && density <= 0.5
-            && matches!(element.value().name(), "div" | "section" | "article")
-        {
-            best_length = len;
-            fallback = Some(element);
         }
         let bonus = match element.value().name() {
             "article" => 30.0,
@@ -183,31 +205,82 @@ fn article_root(page: &Html) -> Option<ElementRef<'_>> {
             {
                 15.0
             }
-            _ => continue,
+            _ => {
+                if len >= MIN_TEXT && density <= 0.5 {
+                    fallbacks.push((element, len));
+                }
+                continue;
+            }
         };
-        let mut score = text.split_whitespace().count() as f64 * (1.0 - density);
-        score += (element.select(&paragraphs).count() * 10
-            + element.select(&headings).count() * 5
-            + element.select(&code).count() * 6
-            + element.select(&images).count() * 2) as f64;
-        score += (text.matches([',', '，']).count() as f64 / 10.0).min(30.0);
-        if density > 0.5 {
-            score *= 0.3;
-        }
         candidates.push((element, score + bonus));
     }
-    let best = candidates
-        .iter()
-        .filter(|(root, score)| {
+    candidates.sort_by(|left, right| right.1.total_cmp(&left.1));
+    // Prefer the inner root when its score is close enough to its containing wrapper.
+    let (preferred, wrappers): (Vec<_>, Vec<_>) =
+        candidates.iter().copied().partition(|(root, score)| {
             !candidates.iter().any(|(other, other_score)| {
-                *other_score >= score * 0.85
+                (root.value().name() != "article" || other.value().name() == "article")
+                    && *other_score >= score * 0.85
                     && other.ancestors().any(|ancestor| ancestor.id() == root.id())
             })
-        })
-        .max_by(|left, right| left.1.total_cmp(&right.1))
-        .map(|(root, _)| *root);
-    best.or(fallback)
-        .or_else(|| page.select(&select("body")).next())
+        });
+    fallbacks.sort_by_key(|(_, length)| std::cmp::Reverse(*length));
+    preferred
+        .into_iter()
+        .chain(wrappers)
+        .map(|(root, _)| root)
+        .chain(fallbacks.into_iter().map(|(root, _)| root))
+        .chain(page.select(&select("body")).take(1))
+        .collect()
+}
+
+fn body_score(root: ElementRef<'_>) -> (usize, f64, f64) {
+    let mut skip_depth = 0;
+    let mut links = 0;
+    let mut length = 0;
+    let mut link_length = 0;
+    let mut words = 0;
+    let mut structure = 0;
+    for edge in root.traverse() {
+        match edge {
+            Edge::Open(node) if skip_depth > 0 || ElementRef::wrap(node).is_some_and(noisy) => {
+                skip_depth += 1
+            }
+            Edge::Close(_) if skip_depth > 0 => skip_depth -= 1,
+            Edge::Open(node) => match node.value() {
+                Node::Text(text) => {
+                    let text = text.trim();
+                    let len = text.chars().count();
+                    length += len;
+                    words += text.split_whitespace().count();
+                    if links > 0 {
+                        link_length += len;
+                    }
+                }
+                Node::Element(element) => match element.name() {
+                    "a" => links += 1,
+                    "p" => structure += 10,
+                    "pre" => structure += 6,
+                    "img" => structure += 2,
+                    _ => {}
+                },
+                _ => {}
+            },
+            Edge::Close(node) if element_name(node) == "a" => links -= 1,
+            _ => {}
+        }
+    }
+    let density = if length == 0 {
+        0.0
+    } else {
+        link_length as f64 / length as f64
+    };
+    let score = words as f64 * (1.0 - density) + structure as f64;
+    (
+        length,
+        density,
+        if density > 0.5 { score * 0.3 } else { score },
+    )
 }
 
 fn noisy(element: ElementRef<'_>) -> bool {
@@ -241,7 +314,10 @@ fn noisy(element: ElementRef<'_>) -> bool {
         "author-box",
     ];
     let hints = attributes(element);
-    TAGS.contains(&element.value().name()) || HINTS.iter().any(|hint| hints.contains(hint))
+    element.attr("hidden").is_some()
+        || element.attr("aria-hidden") == Some("true")
+        || TAGS.contains(&element.value().name())
+        || HINTS.iter().any(|hint| hints.contains(hint))
 }
 
 fn tracking_image(image: ElementRef<'_>) -> bool {
@@ -765,6 +841,64 @@ mod tests {
     use super::*;
 
     const OLD_STYLE: &str = include_str!("../tests/fixtures/old-style.html");
+
+    const SPARSE: &str = include_str!("../tests/fixtures/sparse-blog.html");
+    const COMPETING: &str = include_str!("../tests/fixtures/competing-metadata.html");
+
+    #[test]
+    fn reads_visible_metadata_from_a_short_article() {
+        let base = Url::parse("https://www.notebook.test/notes/backups").unwrap();
+        let result = article(SPARSE, &base).unwrap();
+        assert_eq!(result.metadata.title, "A short note on backups");
+        assert!(result.metadata.description.is_empty());
+        assert_eq!(result.metadata.authors, ["Ada Kim"]);
+        assert_eq!(
+            result.metadata.published_at.as_deref(),
+            Some("2026-02-03T00:00:00Z")
+        );
+        assert!(result.text.contains("verified a restore"));
+        assert!(!result.text.contains("Recent entries"));
+        let missing_title = article("<article><p>A short article.</p></article>", &base).unwrap();
+        assert_eq!(missing_title.metadata.title, "notebook.test");
+    }
+
+    #[test]
+    fn chooses_matching_article_entity_and_falls_back_per_field() {
+        let base = Url::parse("https://journal.test/posts/this-one").unwrap();
+        let result = article(COMPETING, &base).unwrap();
+        assert_eq!(result.metadata.title, "The right post");
+        assert_eq!(
+            result.metadata.description,
+            "A description from the page metadata."
+        );
+        assert_eq!(result.metadata.authors, ["Ada Kim"]);
+        assert_eq!(result.metadata.publisher, "Journal");
+        assert_eq!(result.metadata.published_at, None);
+        assert_eq!(result.document.unwrap().blocks[0].kind, "paragraph");
+    }
+
+    #[test]
+    fn tries_the_next_root_and_rejects_shells() {
+        let base = Url::parse("https://example.test/article").unwrap();
+        let headings = "<h2>A long navigation heading with several words</h2>".repeat(24);
+        let page = format!(
+            "<main>{headings}</main><article><p>This note contains actual prose.</p></article>"
+        );
+        let result = article(&page, &base).unwrap();
+        assert_eq!(result.text, "This note contains actual prose.");
+        for page in [
+            "<article><h1>A title without a body</h1></article>",
+            "<article><p>Loading…</p></article>",
+            "<main><p>A short generic page.</p></main>",
+            "<article><p><a href='/'>Only a navigation link</a></p></article>",
+            "<main><div hidden><p>A hidden article.</p></div><p>Please wait.</p></main>",
+        ] {
+            assert_eq!(
+                article(page, &base).err().as_deref(),
+                Some("Could not find readable article content")
+            );
+        }
+    }
 
     #[test]
     fn preserves_old_layout_as_readable_content() {

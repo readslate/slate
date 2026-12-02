@@ -1,7 +1,8 @@
 export interface ArticleListItem {
   id: string;
   title: string;
-  description: string;
+  excerpt: string;
+  site: string;
   url: string;
   createdAt: string;
   readingTime: number;
@@ -11,7 +12,8 @@ export interface ArticleSearchResult extends ArticleListItem {
   archived: boolean;
 }
 
-export interface ArticleDTO extends Omit<ArticleListItem, "readingTime"> {
+export interface ArticleDTO extends Omit<ArticleListItem, "readingTime" | "excerpt"> {
+  description: string;
   archived: boolean;
   publisher: string;
   authors: string[];
