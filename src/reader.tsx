@@ -91,6 +91,9 @@ function ReaderPage({ articleId }: { articleId: string }) {
           {article ? (
             <article className="reader-page">
               <ArticleHeader article={article} />
+              <p className="mt-4 font-sans text-sm text-muted" data-html-reader-note>
+                This article is shown in HTML view. You can select and copy text, but highlighting is unavailable.
+              </p>
               <ArticleContent html={article.contentHtml} />
             </article>
           ) : (

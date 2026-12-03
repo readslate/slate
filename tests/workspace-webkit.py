@@ -160,6 +160,7 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   }
   link(20).click();
   await wait(() => find('article pre'));
+  check(!find('[data-html-reader-note]'), 'Structured articles omit the HTML warning');
   const articleHeader = find('.reader-page header');
   check(articleHeader.textContent.includes('example.test') && articleHeader.textContent.includes('Saved '),
         'Reader falls back to site and labels its saved date');
@@ -270,6 +271,13 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
     link(21).click();
     await wait(() => find('article')?.textContent.includes('Legacy text'));
     check(!find('.reader-scroll').scrollTop && !button('Highlights'), 'Legacy article opens at its beginning');
+    check(find('[data-html-reader-note]')?.textContent.includes('highlighting is unavailable'),
+          'HTML fallback explains missing highlights');
+    const fallbackText = find('.reader-content p');
+    getSelection().selectAllChildren(fallbackText);
+    check(getSelection().toString().includes('Legacy text') && !button('Highlight'),
+          'HTML fallback supports selection');
+    getSelection().removeAllRanges();
     check(find('.reader-page header').textContent.includes('A source subtitle.') &&
           find('.reader-page header').textContent.includes('Journal') &&
           !find('.reader-page header').textContent.includes('Saved '), 'Reader shows source subtitle, publisher, and publication date');
