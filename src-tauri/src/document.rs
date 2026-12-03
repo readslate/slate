@@ -160,7 +160,19 @@ fn valid_block<'a>(block: &'a Block, ids: &mut HashSet<&'a str>) -> bool {
         "list" => children_are("list_item"),
         "list_item" => {
             (!block.text.is_empty() || !block.children.is_empty())
-                && block.children.iter().all(|child| child.kind == "list")
+                && block.children.iter().all(|child| {
+                    matches!(
+                        child.kind.as_str(),
+                        "paragraph"
+                            | "heading"
+                            | "quote"
+                            | "list"
+                            | "code"
+                            | "image"
+                            | "divider"
+                            | "table"
+                    )
+                })
                 && valid_inlines(block)
         }
         "code" => !block.text.is_empty(),
