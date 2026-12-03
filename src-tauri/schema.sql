@@ -68,3 +68,10 @@ CREATE TABLE IF NOT EXISTS article_highlights (
   created_at TEXT NOT NULL,
   UNIQUE (article_id, start_block_id, start_offset_utf16, end_block_id, end_offset_utf16)
 );
+
+CREATE TABLE IF NOT EXISTS article_progress (
+  article_id TEXT PRIMARY KEY NOT NULL REFERENCES articles (id) ON DELETE CASCADE,
+  block_id TEXT,
+  block_fraction REAL NOT NULL CHECK (block_fraction BETWEEN 0 AND 1),
+  fraction REAL NOT NULL CHECK (fraction BETWEEN 0 AND 1)
+);

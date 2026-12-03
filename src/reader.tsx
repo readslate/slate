@@ -1,7 +1,8 @@
+import { loadReadingArticle, useReadingProgress } from "@/lib/reading-progress";
 import { ArticleContent } from "@/components/article-content";
 import { ArticleActions, type ArticleActionHandlers } from "@/components/article-actions";
 import { HighlightReader } from "@/components/highlight-reader";
-import { appApi, errorMessage, type ArticleDTO } from "@/lib/api";
+import { errorMessage, type ArticleDTO } from "@/lib/api";
 import { articlePath } from "@/lib/article";
 import { formatDate, formatReadTime } from "@/lib/format";
 import { useEffect, useState, useRef, type ReactNode } from "react";
@@ -18,6 +19,7 @@ export default function Reader() {
 function ReaderPage({ articleId }: { articleId: string }) {
   const [article, setArticle] = useState<ArticleDTO | null>(null);
   const [panel, setPanel] = useState(false);
+  const scroll = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -28,7 +30,7 @@ function ReaderPage({ articleId }: { articleId: string }) {
     async function loadArticle() {
       try {
         setLoading(true);
-        const result = await appApi.getArticle(articleId);
+        const result = await loadReadingArticle(articleId);
         if (!cancelled) {
           setArticle(result);
         }
@@ -55,6 +57,9 @@ function ReaderPage({ articleId }: { articleId: string }) {
     toggle.current?.focus();
   }
 
+  const visibleArticle = article?.archived === actions.archived ? article : null;
+  const progress = useReadingProgress(visibleArticle, scroll);
+
   if (article && article.archived !== actions.archived) {
     return <Navigate to={articlePath(articleId, article.archived)} replace />;
   }
@@ -73,11 +78,12 @@ function ReaderPage({ articleId }: { articleId: string }) {
           </div>
         )}
       </header>
+      {article && <progress className="reader-progress" aria-label="Reading progress" value={progress} max={100} />}
       {article?.document ? (
-        <HighlightReader articleId={articleId} document={article.document} panel={panel} closePanel={closePanel}
+        <HighlightReader scrollRef={scroll} articleId={articleId} document={article.document} panel={panel} closePanel={closePanel}
           header={<ArticleHeader article={article} />} />
       ) : (
-        <div className="reader-scroll" tabIndex={0} role="region" aria-label="Article">
+        <div ref={scroll} className="reader-scroll" tabIndex={0} role="region" aria-label="Article">
           {article ? (
             <article className="reader-page">
               <ArticleHeader article={article} />

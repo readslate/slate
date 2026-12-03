@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { ArticleDTO, ArticleListItem, ArticleSearchResult, Endpoint, Highlight } from "./article";
+import type { ArticleDTO, ArticleListItem, ArticleSearchResult, Endpoint, Highlight, ReadingProgress } from "./article";
 
 export type { ArticleDTO, ArticleListItem } from "./article";
 
@@ -21,5 +21,7 @@ export const appApi = {
     invoke<void>("set_article_archived", { articleId, archived }),
   deleteArticle: (articleId: string) => invoke<void>("delete_article", { articleId }),
   saveArticle: (url: string) => invoke<ArticleDTO>("save_article", { url }),
+  saveReadingProgress: (articleId: string, progress: ReadingProgress) =>
+    invoke<void>("save_reading_progress", { articleId, progress }),
   getArticle: (id: string) => invoke<ArticleDTO>("get_article", { id }),
 };

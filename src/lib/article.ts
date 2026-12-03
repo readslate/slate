@@ -12,6 +12,12 @@ export interface ArticleSearchResult extends ArticleListItem {
   archived: boolean;
 }
 
+export interface ReadingProgress {
+  blockId: string | null;
+  blockFraction: number;
+  fraction: number;
+}
+
 export interface ArticleDTO extends Omit<ArticleListItem, "readingTime" | "excerpt"> {
   description: string;
   archived: boolean;
@@ -24,6 +30,7 @@ export interface ArticleDTO extends Omit<ArticleListItem, "readingTime" | "excer
   modifiedAt: string | null;
   contentHtml: string;
   document: ArticleDocument | null;
+  progress: ReadingProgress | null;
   wordCount: number;
   readingTimeSeconds: number;
   language: string;
