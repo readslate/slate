@@ -58,6 +58,40 @@ impl Block {
         }
     }
 
+    pub(crate) fn with_readable_defaults(mut self) -> Vec<Self> {
+        self.children = std::mem::take(&mut self.children)
+            .into_iter()
+            .flat_map(Self::with_readable_defaults)
+            .collect();
+        if valid_block_content(&self) {
+            return vec![self];
+        }
+
+        fn collect(block: Block, paragraphs: &mut Vec<Block>) {
+            let text = if block.text.trim().is_empty() {
+                inline_text(&block.inlines)
+            } else {
+                block.text
+            };
+            if !text.trim().is_empty() {
+                let mut paragraph = Block::new("paragraph");
+                paragraph.set_inlines(vec![Inline {
+                    kind: "text".into(),
+                    text,
+                    ..Inline::default()
+                }]);
+                paragraphs.push(paragraph);
+            }
+            for child in block.children {
+                collect(child, paragraphs);
+            }
+        }
+
+        let mut paragraphs = Vec::new();
+        collect(self, &mut paragraphs);
+        paragraphs
+    }
+
     pub fn set_inlines(&mut self, inlines: Vec<Inline>) {
         self.text = inline_text(&inlines);
         self.inlines = inlines;
@@ -147,9 +181,13 @@ fn valid_block<'a>(block: &'a Block, ids: &mut HashSet<&'a str>) -> bool {
     if block.id.trim().is_empty() || !ids.insert(&block.id) {
         return false;
     }
+    valid_block_content(block) && block.children.iter().all(|child| valid_block(child, ids))
+}
+
+fn valid_block_content(block: &Block) -> bool {
     let children_are =
         |kind| !block.children.is_empty() && block.children.iter().all(|child| child.kind == kind);
-    let valid = match block.kind.as_str() {
+    match block.kind.as_str() {
         "paragraph" => !block.text.trim().is_empty() && valid_inlines(block),
         "heading" => {
             matches!(block.level, Some(1..=6))
@@ -188,6 +226,40 @@ fn valid_block<'a>(block: &'a Block, ids: &mut HashSet<&'a str>) -> bool {
                 && valid_inlines(block)
         }
         _ => false,
-    };
-    valid && block.children.iter().all(|child| valid_block(child, ids))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_preserve_readable_text_and_supported_blocks() {
+        let mut linked = Block::new("paragraph");
+        linked.set_inlines(vec![Inline {
+            kind: "link".into(),
+            text: "Reference".into(),
+            href: "https://example.test/".into(),
+            ..Inline::default()
+        }]);
+        let mut code = Block::new("code");
+        code.text = "let count = 2;".into();
+        let mut quote = Block::new("quote");
+        let mut unknown = Block::new("unsupported");
+        unknown.text = "Readable replacement".into();
+        quote.children = vec![unknown, Block::new("heading")];
+        let blocks = vec![linked, quote, code]
+            .into_iter()
+            .flat_map(Block::with_readable_defaults)
+            .collect();
+        let doc = Document::new(blocks);
+        assert!(doc.valid());
+        assert_eq!(
+            doc.plain_text(),
+            "Reference\n\nReadable replacement\n\nlet count = 2;"
+        );
+        assert_eq!(doc.blocks[0].inlines[0].kind, "link");
+        assert_eq!(doc.blocks[1].children[0].kind, "paragraph");
+        assert_eq!(doc.blocks[2].kind, "code");
+    }
 }

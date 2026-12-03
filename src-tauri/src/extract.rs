@@ -66,31 +66,22 @@ pub fn article(source: &str, base: &Url) -> Result<Extracted, String> {
     let page = Html::parse_document(source);
     let structured = Metadata::structured(&page);
     for root in article_roots(&page) {
-        let Some(html) = normalize_root(root, base) else {
-            continue;
-        };
-        let normalized = Html::parse_fragment(&html);
-        let blocks = flow(*normalized.root_element(), true);
-        if blocks.is_empty() {
-            continue;
-        }
         let metadata = Metadata::read(&page, root, base, &structured);
         let semantic = metadata.article_entity
             || std::iter::once(root)
                 .chain(root.ancestors().filter_map(ElementRef::wrap))
                 .any(|element| element.value().name() == "article");
-        let (body_length, has_prose) = readable_body(&blocks);
-        if body_length < MIN_TEXT && !(semantic && has_prose) {
+        let Some(body) = convert_body(root, base, &metadata.title) else {
+            continue;
+        };
+        if body.length < MIN_TEXT && !(semantic && body.has_prose) {
             continue;
         }
-        let document = reading_document(blocks, &metadata.title);
-        let text = document.plain_text();
-        let document = document.valid().then_some(document);
         return Ok(Extracted {
             metadata,
-            html,
-            text,
-            document,
+            html: body.html,
+            text: body.text,
+            document: body.document,
         });
     }
     Err("Could not find readable article content".into())
@@ -98,10 +89,48 @@ pub fn article(source: &str, base: &Url) -> Result<Extracted, String> {
 
 pub(crate) fn recover_document(html: &str, base: &Url, title: &str) -> Option<Document> {
     let fragment = Html::parse_fragment(html);
-    let html = normalize_root(fragment.root_element(), base)?;
-    let normalized = Html::parse_fragment(&html);
-    let document = reading_document(flow(*normalized.root_element(), true), title);
-    (document.valid() && readable_body(&document.blocks).0 > 0).then_some(document)
+    convert_body(fragment.root_element(), base, title)?.document
+}
+
+struct ConvertedBody {
+    html: String,
+    text: String,
+    document: Option<Document>,
+    length: usize,
+    has_prose: bool,
+}
+
+fn convert_body(root: ElementRef<'_>, base: &Url, title: &str) -> Option<ConvertedBody> {
+    let html = normalize_root(root, base)?;
+    let fragment = Html::parse_fragment(&html);
+    let mut blocks = flow(*fragment.root_element(), true);
+    if blocks
+        .first()
+        .is_some_and(|first| first.kind == "heading" && title_key(&first.text) == title_key(title))
+    {
+        blocks.remove(0);
+    }
+    let (original_length, original_prose) = readable_body(&blocks);
+    let document = Document::new(
+        blocks
+            .into_iter()
+            .flat_map(Block::with_readable_defaults)
+            .collect(),
+    );
+    let (length, has_prose) = readable_body(&document.blocks);
+    let text = if length > 0 {
+        document.plain_text()
+    } else {
+        fragment.root_element().text().collect()
+    };
+    let document = (length > 0 && document.valid()).then_some(document);
+    Some(ConvertedBody {
+        html,
+        text,
+        length: length.max(original_length),
+        has_prose: has_prose || original_prose,
+        document,
+    })
 }
 
 fn normalize_root(root: ElementRef<'_>, base: &Url) -> Option<String> {
@@ -122,16 +151,6 @@ fn normalize_root(root: ElementRef<'_>, base: &Url) -> Option<String> {
         normalize(child, base, &mut html);
     }
     Some(html)
-}
-
-fn reading_document(mut blocks: Vec<Block>, title: &str) -> Document {
-    if blocks
-        .first()
-        .is_some_and(|first| first.kind == "heading" && title_key(&first.text) == title_key(title))
-    {
-        blocks.remove(0);
-    }
-    Document::new(blocks)
 }
 
 fn readable_body(blocks: &[Block]) -> (usize, bool) {

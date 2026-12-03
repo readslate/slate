@@ -727,7 +727,7 @@ mod tests {
         let body = "<article><ul><li><p>First paragraph in the entry.</p><p>Second paragraph in the same entry.</p></li></ul></article>";
         let url = Url::parse("https://example.test/post").unwrap();
         let fresh = extract::article(body, &url).unwrap();
-        assert!(fresh.document.is_some());
+        let original = serde_json::to_value(fresh.document.as_ref().unwrap()).unwrap();
         library.db.execute(
             "INSERT INTO articles (id, url, title, content_html, content_text, created_at, updated_at, fetched_at)
              VALUES ('old', ?1, 'Saved', ?2, ?3, 'now', 'now', 'now')",
@@ -736,6 +736,7 @@ mod tests {
 
         let recovered = library.get("old").unwrap().unwrap();
         let document = recovered.document.unwrap();
+        assert_eq!(serde_json::to_value(&document).unwrap(), original);
         let item = &document.blocks[0].children[0];
         assert_eq!(item.text, "First paragraph in the entry.");
         assert_eq!(item.children[0].text, "Second paragraph in the same entry.");
