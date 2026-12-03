@@ -66,29 +66,11 @@ pub fn article(source: &str, base: &Url) -> Result<Extracted, String> {
     let page = Html::parse_document(source);
     let structured = Metadata::structured(&page);
     for root in article_roots(&page) {
-        let mut depth = 0;
-        let mut too_deep = false;
-        for edge in root.traverse() {
-            match edge {
-                Edge::Open(_) => {
-                    depth += 1;
-                    if depth > MAX_DOM_DEPTH {
-                        too_deep = true;
-                        break;
-                    }
-                }
-                Edge::Close(_) => depth -= 1,
-            }
-        }
-        if too_deep {
+        let Some(html) = normalize_root(root, base) else {
             continue;
-        }
-        let mut html = String::new();
-        for child in root.children() {
-            normalize(child, base, &mut html);
-        }
+        };
         let normalized = Html::parse_fragment(&html);
-        let mut blocks = flow(*normalized.root_element(), true);
+        let blocks = flow(*normalized.root_element(), true);
         if blocks.is_empty() {
             continue;
         }
@@ -101,12 +83,7 @@ pub fn article(source: &str, base: &Url) -> Result<Extracted, String> {
         if body_length < MIN_TEXT && !(semantic && has_prose) {
             continue;
         }
-        if blocks.first().is_some_and(|first| {
-            first.kind == "heading" && title_key(&first.text) == title_key(&metadata.title)
-        }) {
-            blocks.remove(0);
-        }
-        let document = Document::new(blocks);
+        let document = reading_document(blocks, &metadata.title);
         let text = document.plain_text();
         let document = document.valid().then_some(document);
         return Ok(Extracted {
@@ -117,6 +94,44 @@ pub fn article(source: &str, base: &Url) -> Result<Extracted, String> {
         });
     }
     Err("Could not find readable article content".into())
+}
+
+pub(crate) fn recover_document(html: &str, base: &Url, title: &str) -> Option<Document> {
+    let fragment = Html::parse_fragment(html);
+    let html = normalize_root(fragment.root_element(), base)?;
+    let normalized = Html::parse_fragment(&html);
+    let document = reading_document(flow(*normalized.root_element(), true), title);
+    (document.valid() && readable_body(&document.blocks).0 > 0).then_some(document)
+}
+
+fn normalize_root(root: ElementRef<'_>, base: &Url) -> Option<String> {
+    let mut depth = 0;
+    for edge in root.traverse() {
+        match edge {
+            Edge::Open(_) => {
+                depth += 1;
+                if depth > MAX_DOM_DEPTH {
+                    return None;
+                }
+            }
+            Edge::Close(_) => depth -= 1,
+        }
+    }
+    let mut html = String::new();
+    for child in root.children() {
+        normalize(child, base, &mut html);
+    }
+    Some(html)
+}
+
+fn reading_document(mut blocks: Vec<Block>, title: &str) -> Document {
+    if blocks
+        .first()
+        .is_some_and(|first| first.kind == "heading" && title_key(&first.text) == title_key(title))
+    {
+        blocks.remove(0);
+    }
+    Document::new(blocks)
 }
 
 fn readable_body(blocks: &[Block]) -> (usize, bool) {

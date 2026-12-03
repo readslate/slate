@@ -147,7 +147,7 @@ impl Library {
     }
 
     pub fn get(&self, id: &str) -> rusqlite::Result<Option<Article>> {
-        self.db.query_row(&format!("SELECT a.id, a.url, a.canonical_url, a.title, a.description, p.name,
+        let result = self.db.query_row(&format!("SELECT a.id, a.url, a.canonical_url, a.title, a.description, p.name,
             {AUTHORS}, {TAGS}, a.published_at, a.modified_at, a.content_html, a.document_json, a.word_count,
             a.reading_time_seconds, a.status, a.language, a.created_at, a.archived_at IS NOT NULL,
             progress.article_id, progress.block_id, progress.block_fraction, progress.fraction FROM articles a
@@ -155,11 +155,12 @@ impl Library {
             LEFT JOIN publishers p ON p.id = a.publisher_id WHERE a.id = ?1"), [id], |row| {
             let url: String = row.get(1)?;
             let site = source_host(&url);
-            let document = row.get::<_, Option<String>>(11)?.as_deref().and_then(Document::from_json);
+            let stored = row.get::<_, Option<String>>(11)?;
+            let document = stored.as_deref().and_then(Document::from_json);
             let title = display_title(&text(row, 3)?, document.as_ref(), &site);
             let description = description_text(&text(row, 4)?, &title).unwrap_or_default();
             let publisher = normalize(&text(row, 5)?);
-            Ok(Article {
+            Ok((Article {
                 id: row.get(0)?, url, canonical_url: text(row, 2)?, title,
                 description, publisher: if usable(&publisher) { publisher } else { String::new() }, site,
                 authors: names(row, 6)?.into_iter().filter_map(author_name).collect(), tags: names(row, 7)?,
@@ -170,8 +171,30 @@ impl Library {
                 progress: if row.get::<_, Option<String>>(18)?.is_some() {
                     Some(ReadingProgress { block_id: row.get(19)?, block_fraction: row.get(20)?, fraction: row.get(21)? })
                 } else { None },
-            })
-        }).optional()
+            }, stored.is_none()))
+        }).optional()?;
+        let Some((mut article, missing_document)) = result else {
+            return Ok(None);
+        };
+        if missing_document {
+            if let Ok(base) =
+                url::Url::parse(&article.canonical_url).or_else(|_| url::Url::parse(&article.url))
+            {
+                if let Some(document) =
+                    crate::extract::recover_document(&article.content_html, &base, &article.title)
+                {
+                    let json = serde_json::to_string(&document).map_err(|error| {
+                        rusqlite::Error::ToSqlConversionFailure(Box::new(error))
+                    })?;
+                    self.db.execute(
+                        "UPDATE articles SET document_json = ?2 WHERE id = ?1 AND document_json IS NULL",
+                        params![id, json],
+                    )?;
+                    article.document = Some(document);
+                }
+            }
+        }
+        Ok(Some(article))
     }
 
     pub fn save_progress(
@@ -695,17 +718,53 @@ mod tests {
         let library = Library { db };
         let saved = library.get("legacy").unwrap().unwrap();
         assert_eq!(saved.content_html, "<p>Saved copy</p>");
-        assert!(saved.document.is_none());
+        assert!(saved.document.is_some());
     }
 
     #[test]
-    fn reads_legacy_and_unsupported_documents_through_html_fallback() {
+    fn restores_highlights_for_multi_paragraph_lists() {
+        let library = Library::open(Path::new(":memory:")).unwrap();
+        let body = "<article><ul><li><p>First paragraph in the entry.</p><p>Second paragraph in the same entry.</p></li></ul></article>";
+        let url = Url::parse("https://example.test/post").unwrap();
+        let fresh = extract::article(body, &url).unwrap();
+        assert!(fresh.document.is_some());
+        library.db.execute(
+            "INSERT INTO articles (id, url, title, content_html, content_text, created_at, updated_at, fetched_at)
+             VALUES ('old', ?1, 'Saved', ?2, ?3, 'now', 'now', 'now')",
+            params![url.as_str(), fresh.html, fresh.text],
+        ).unwrap();
+
+        let recovered = library.get("old").unwrap().unwrap();
+        let document = recovered.document.unwrap();
+        let item = &document.blocks[0].children[0];
+        assert_eq!(item.text, "First paragraph in the entry.");
+        assert_eq!(item.children[0].text, "Second paragraph in the same entry.");
+        let point = |block_id: &str| {
+            serde_json::from_value(serde_json::json!({
+                "blockId": block_id, "offset": 4,
+            }))
+            .unwrap()
+        };
+        let mut library = library;
+        library
+            .create_highlight("old", point(&item.id), point(&item.children[0].id))
+            .unwrap();
+        let reread = library.get("old").unwrap().unwrap();
+        assert_eq!(
+            serde_json::to_value(reread.document).unwrap(),
+            serde_json::to_value(document).unwrap()
+        );
+        assert_eq!(library.highlights("old").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn recovers_html_only_articles_but_keeps_unsupported_documents_in_fallback() {
         let library = Library::open(Path::new(":memory:")).unwrap();
         library.db.execute_batch("INSERT INTO articles (id, url, title, content_html, content_text, created_at, updated_at, fetched_at)
             VALUES ('legacy', 'https://example.test/legacy', 'Legacy', '<p>Saved copy</p>', 'Saved copy', '2026-01-01', '2026-01-01', '2026-01-01');").unwrap();
         let saved = library.get("legacy").unwrap().unwrap();
         assert_eq!(saved.content_html, "<p>Saved copy</p>");
-        assert!(saved.document.is_none());
+        assert!(saved.document.is_some());
         library
             .db
             .execute(

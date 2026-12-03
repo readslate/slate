@@ -42,6 +42,8 @@ const blocks = Array.from({length: 60}, (_, i) => ({
 }));
 blocks.push({id: 'code', type:'code', text: 'long_expression'.repeat(60)});
 blocks[1].inlines = [{type:'text',text:'😀é',marks:['bold']},{type:'break'},{type:'link',text:'repeat',href:'https://example.test'}];
+const listItem = {...blocks[1], type:'list_item', children:[blocks[2]]};
+blocks.splice(1, 2, {id:'multi-paragraph-list', type:'list', children:[listItem]});
 let savedHighlight;
 let failSave = true;
 let failDelete = true;
