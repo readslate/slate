@@ -37,7 +37,7 @@ export function useReadingProgress(article: ArticleDTO | null, scrollRef: RefObj
       + scroll.scrollTop - scroll.clientHeight);
     const paint = () => {
       const end = limit();
-      setPercent(end ? Math.round(clamp(scroll.scrollTop / end) * 100) : 100);
+      setPercent(end ? clamp(scroll.scrollTop / end) * 100 : 100);
     };
     let timer: number | undefined;
     let dirty = false;

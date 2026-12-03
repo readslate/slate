@@ -78,7 +78,11 @@ function ReaderPage({ articleId }: { articleId: string }) {
           </div>
         )}
       </header>
-      {article && <progress className="reader-progress" aria-label="Reading progress" value={progress} max={100} />}
+      {article && (
+        <div className="reader-progress" role="progressbar" aria-label="Reading progress" aria-valuenow={progress}>
+          <div className="reader-progress-fill" style={{ transform: `scaleX(${progress / 100})` }} />
+        </div>
+      )}
       {article?.document ? (
         <HighlightReader scrollRef={scroll} articleId={articleId} document={article.document} panel={panel} closePanel={closePanel}
           header={<ArticleHeader article={article} />} />

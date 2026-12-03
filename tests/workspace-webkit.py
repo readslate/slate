@@ -468,6 +468,7 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   field().focus();
   press('Escape');
   await wait(() => !field());
+  const progress = () => Number(find('.reader-progress')?.getAttribute('aria-valuenow'));
   for (const id of ['6', '7']) {
     if (location.pathname !== '/') {
       libraryLink.click();
@@ -480,20 +481,24 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
     const anchor = find('[data-text-block="10"]');
     const position = id === '6' ? anchor.getBoundingClientRect().top - reading.getBoundingClientRect().top + 5 : 540;
     reading.scrollTop = position;
-    await wait(() => find('.reader-progress')?.value > 0);
+    await wait(() => progress() > 0);
+    const previousProgress = progress();
+    reading.scrollTop += 1;
+    await wait(() => progress() > previousProgress);
+    check(progress() - previousProgress < 1, 'Progress updates between whole percentages');
     close().click();
     await wait(() => !close() && savedProgress.has(id));
     if (id === '6') check(savedProgress.get(id).blockId !== null, 'Structured progress has a block anchor');
     else check(savedProgress.get(id).blockId === null, 'Legacy progress uses the scroll fraction');
     link(id).click();
-    await wait(() => Math.abs(find('.reader-scroll')?.scrollTop - position) < 3);
+    await wait(() => Math.abs(find('.reader-scroll')?.scrollTop - (position + 1)) < 3);
     find('.reader-scroll').scrollTop = find('.reader-scroll').scrollHeight;
-    await wait(() => find('.reader-progress')?.value === 100);
+    await wait(() => progress() === 100);
     close().click();
     await wait(() => !close());
   }
   link('8').click();
-  await wait(() => find('.reader-progress')?.value === 100);
+  await wait(() => progress() === 100);
   return innerWidth + 'px passed';
 })().then(value => window.webkit.messageHandlers.result.postMessage(value),
           err => window.webkit.messageHandlers.result.postMessage(String(err)));
