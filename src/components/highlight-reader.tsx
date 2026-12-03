@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { DocumentView } from "./document-view";
 import { Icon } from "./sidebar";
 import { appApi, errorMessage } from "@/lib/api";
@@ -11,6 +11,7 @@ interface Props {
   panel: boolean;
   closePanel: () => void;
   header: ReactNode;
+  scrollRef: RefObject<HTMLDivElement | null>;
 }
 
 interface HighlightMenu {
@@ -20,7 +21,7 @@ interface HighlightMenu {
   y: number;
 }
 
-export function HighlightReader({ articleId, document: article, panel, closePanel, header }: Props) {
+export function HighlightReader({ articleId, document: article, panel, closePanel, header, scrollRef }: Props) {
   const body = useRef<HTMLDivElement>(null);
   const action = useRef<HTMLButtonElement>(null);
   const trash = useRef<HTMLButtonElement>(null);
@@ -206,7 +207,7 @@ export function HighlightReader({ articleId, document: article, panel, closePane
 
   return (
     <div className="highlight-layout">
-      <div className="reader-scroll" tabIndex={0} role="region" aria-label="Article">
+      <div ref={scrollRef} className="reader-scroll" tabIndex={0} role="region" aria-label="Article">
         <article className="reader-page">
           {header}
           <div ref={body} onContextMenu={openHighlightMenu}>

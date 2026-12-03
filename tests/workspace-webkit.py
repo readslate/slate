@@ -50,6 +50,7 @@ let failArticleDelete = true;
 let failSearch = true;
 let resolveSlowSearch;
 let listState = 'error';
+const savedProgress = new Map();
 window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   if (cmd === 'search_articles') {
     if (args.query === 'slow') return new Promise(resolve => { resolveSlowSearch = resolve; });
@@ -92,12 +93,18 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
     savedHighlight = null;
     return;
   }
+  if (cmd === 'save_reading_progress') {
+    savedProgress.set(args.articleId, args.progress);
+    return;
+  }
   if (cmd === 'get_article') {
     const row = rows.find(row => row.id === args.id);
     if (!row || row.id === '24') throw 'Article not found';
     return {...row, description: row.id === '21' ? 'A source subtitle.' : '', publisher: row.id === '21' ? 'Journal' : '',
       publishedAt: row.id === '21' ? '2026-01-01T12:00:00Z' : null,
-      readingTimeSeconds: 300, document: row.id === '21' ? null : {blocks}, contentHtml:'<p>Legacy text</p>'};
+      readingTimeSeconds: 300, progress: savedProgress.get(row.id) ?? null,
+      document: ['7', '8', '21'].includes(row.id) ? null : {blocks},
+      contentHtml: '<p>Legacy text</p>'.repeat(row.id === '7' ? 100 : 1)};
   }
 }};
 (async () => {
@@ -421,8 +428,8 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   press('e');
   press('#', {shiftKey:true});
   check(!find('dialog[open]') && link(1), 'Typing keys in Add Article leaves articles alone');
-  button('Cancel').click();
-  await wait(() => !find('input'));
+  find('input[type=url]').closest('form').querySelector('button[type=button]').click();
+  await wait(() => !find('input[type=url]'));
   rows.find(row => row.id === '3').archived = true;
   press('/');
   const field = () => find('input[aria-label="Search saved articles"]');
@@ -461,6 +468,37 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   field().focus();
   press('Escape');
   await wait(() => !field());
+  const progress = () => Number(find('.reader-progress')?.getAttribute('aria-valuenow'));
+  for (const id of ['6', '7']) {
+    if (location.pathname !== '/') {
+      libraryLink.click();
+      await wait(() => location.pathname === '/' && link(id));
+    }
+    link(id).click();
+    await wait(() => find('.reader-page article') || find('article .reader-content'));
+    const reading = find('.reader-scroll');
+    await document.fonts.ready;
+    const anchor = find('[data-text-block="10"]');
+    const position = id === '6' ? anchor.getBoundingClientRect().top - reading.getBoundingClientRect().top + 5 : 540;
+    reading.scrollTop = position;
+    await wait(() => progress() > 0);
+    const previousProgress = progress();
+    reading.scrollTop += 1;
+    await wait(() => progress() > previousProgress);
+    check(progress() - previousProgress < 1, 'Progress updates between whole percentages');
+    close().click();
+    await wait(() => !close() && savedProgress.has(id));
+    if (id === '6') check(savedProgress.get(id).blockId !== null, 'Structured progress has a block anchor');
+    else check(savedProgress.get(id).blockId === null, 'Legacy progress uses the scroll fraction');
+    link(id).click();
+    await wait(() => Math.abs(find('.reader-scroll')?.scrollTop - (position + 1)) < 3);
+    find('.reader-scroll').scrollTop = find('.reader-scroll').scrollHeight;
+    await wait(() => progress() === 100);
+    close().click();
+    await wait(() => !close());
+  }
+  link('8').click();
+  await wait(() => progress() === 100);
   return innerWidth + 'px passed';
 })().then(value => window.webkit.messageHandlers.result.postMessage(value),
           err => window.webkit.messageHandlers.result.postMessage(String(err)));

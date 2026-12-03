@@ -8,12 +8,12 @@ use crate::{
 };
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{path::Path, time::Duration};
 use uuid::Uuid;
 
 const SCHEMA: &str = include_str!("../schema.sql");
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,6 +49,7 @@ pub struct Article {
     language: String,
     created_at: String,
     archived: bool,
+    progress: Option<ReadingProgress>,
 }
 
 #[derive(Serialize)]
@@ -56,6 +57,14 @@ pub struct SearchResult {
     #[serde(flatten)]
     article: ArticleListItem,
     archived: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadingProgress {
+    block_id: Option<String>,
+    block_fraction: f64,
+    fraction: f64,
 }
 
 pub struct Library {
@@ -140,7 +149,9 @@ impl Library {
     pub fn get(&self, id: &str) -> rusqlite::Result<Option<Article>> {
         self.db.query_row(&format!("SELECT a.id, a.url, a.canonical_url, a.title, a.description, p.name,
             {AUTHORS}, {TAGS}, a.published_at, a.modified_at, a.content_html, a.document_json, a.word_count,
-            a.reading_time_seconds, a.status, a.language, a.created_at, a.archived_at IS NOT NULL FROM articles a
+            a.reading_time_seconds, a.status, a.language, a.created_at, a.archived_at IS NOT NULL,
+            progress.article_id, progress.block_id, progress.block_fraction, progress.fraction FROM articles a
+            LEFT JOIN article_progress progress ON progress.article_id = a.id
             LEFT JOIN publishers p ON p.id = a.publisher_id WHERE a.id = ?1"), [id], |row| {
             let url: String = row.get(1)?;
             let site = source_host(&url);
@@ -156,8 +167,26 @@ impl Library {
                 document,
                 word_count: row.get(12)?, reading_time_seconds: row.get(13)?, status: row.get(14)?,
                 language: text(row, 15)?, created_at: row.get(16)?, archived: row.get(17)?,
+                progress: if row.get::<_, Option<String>>(18)?.is_some() {
+                    Some(ReadingProgress { block_id: row.get(19)?, block_fraction: row.get(20)?, fraction: row.get(21)? })
+                } else { None },
             })
         }).optional()
+    }
+
+    pub fn save_progress(
+        &self,
+        article_id: &str,
+        progress: ReadingProgress,
+    ) -> rusqlite::Result<()> {
+        self.db.execute(
+            "INSERT INTO article_progress (article_id, block_id, block_fraction, fraction)
+             SELECT id, ?2, ?3, ?4 FROM articles WHERE id = ?1
+             ON CONFLICT(article_id) DO UPDATE
+             SET block_id = excluded.block_id, block_fraction = excluded.block_fraction, fraction = excluded.fraction",
+            params![article_id, progress.block_id, progress.block_fraction, progress.fraction],
+        )?;
+        Ok(())
     }
 
     pub fn set_archived(&self, id: &str, archived: bool) -> Result<(), String> {
@@ -471,6 +500,68 @@ mod tests {
     use super::*;
     use crate::extract;
     use url::Url;
+
+    #[test]
+    fn migrates_and_persists_reading_progress_by_article() {
+        let path = std::env::temp_dir().join(format!("slate-progress-{}.db", Uuid::new_v4()));
+        {
+            let db = Connection::open(&path).unwrap();
+            db.execute_batch(
+                SCHEMA
+                    .split("CREATE TABLE IF NOT EXISTS article_progress")
+                    .next()
+                    .unwrap(),
+            )
+            .unwrap();
+            db.pragma_update(None, "user_version", 2).unwrap();
+            db.execute_batch("INSERT INTO articles (id, url, title, content_html, content_text, created_at, updated_at, fetched_at)
+                VALUES ('a', 'https://example.test', 'Saved', '<p>Old</p>', 'Old', 'now', 'now', 'now');").unwrap();
+        }
+        {
+            let library = Library::open(&path).unwrap();
+            assert!(library.get("a").unwrap().unwrap().progress.is_none());
+            library
+                .save_progress(
+                    "a",
+                    ReadingProgress {
+                        block_id: None,
+                        block_fraction: 0.,
+                        fraction: 0.25,
+                    },
+                )
+                .unwrap();
+            library
+                .save_progress(
+                    "a",
+                    ReadingProgress {
+                        block_id: Some("b4".into()),
+                        block_fraction: 0.5,
+                        fraction: 0.75,
+                    },
+                )
+                .unwrap();
+            library.set_archived("a", true).unwrap();
+        }
+        {
+            let library = Library::open(&path).unwrap();
+            let article = library.get("a").unwrap().unwrap();
+            assert!(article.archived);
+            assert_eq!(article.status, "unread");
+            let progress = article.progress.unwrap();
+            assert_eq!(progress.block_id.as_deref(), Some("b4"));
+            assert_eq!((progress.block_fraction, progress.fraction), (0.5, 0.75));
+            library.delete("a").unwrap();
+            library.save_progress("a", progress).unwrap();
+            let count: i64 = library
+                .db
+                .query_row("SELECT count(*) FROM article_progress", [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(count, 0);
+        }
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn derives_list_excerpts_without_changing_saved_documents_or_reader_subtitles() {

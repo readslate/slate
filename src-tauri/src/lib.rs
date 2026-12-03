@@ -3,7 +3,7 @@ mod extract;
 mod library;
 
 use library::highlights::{Endpoint, Highlight};
-use library::{Article, ArticleListItem, Library, SearchResult};
+use library::{Article, ArticleListItem, Library, ReadingProgress, SearchResult};
 use std::sync::Mutex;
 use tauri::{Manager, State};
 use tauri_plugin_opener::OpenerExt;
@@ -83,6 +83,19 @@ async fn set_article_archived(
 #[tauri::command]
 async fn delete_article(article_id: String, state: State<'_, AppState>) -> Result<(), String> {
     state.with_library(|library| library.delete(&article_id).map_err(library::sql_error))
+}
+
+#[tauri::command]
+async fn save_reading_progress(
+    article_id: String,
+    progress: ReadingProgress,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state.with_library(|library| {
+        library
+            .save_progress(&article_id, progress)
+            .map_err(library::sql_error)
+    })
 }
 
 #[tauri::command]
@@ -170,6 +183,7 @@ pub fn run() {
             set_article_archived,
             delete_article,
             get_article,
+            save_reading_progress,
             save_article,
             open_article_link
         ])
