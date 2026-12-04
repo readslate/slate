@@ -111,10 +111,10 @@ export default function Workspace() {
   }, [searchOpen, articleId, focused, searchFocusRequest]);
 
   useLayoutEffect(() => {
-    if (deleteTarget || helpOpen || !returnFocus.current) return;
+    if (addOpen || deleteTarget || helpOpen || !returnFocus.current) return;
     returnFocus.current.focus({ preventScroll: true });
     returnFocus.current = null;
-  }, [deleteTarget, helpOpen]);
+  }, [addOpen, deleteTarget, helpOpen]);
 
   useLayoutEffect(() => {
     if (!focusAfterAction) return;
@@ -194,10 +194,20 @@ export default function Workspace() {
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       const { key } = event;
-      if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey ||
-          addOpen || deleteTarget || helpOpen || document.querySelector(":popover-open")) return;
+      if (event.defaultPrevented || event.isComposing || deleteTarget || helpOpen ||
+          document.querySelector(":popover-open")) return;
 
       const active = document.activeElement;
+      if (key.toLowerCase() === "k" && event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
+        if (reader.current?.querySelector(".highlight-trash")) return;
+        event.preventDefault();
+        if (!event.repeat && !addOpen) {
+          returnFocus.current = active instanceof HTMLElement ? active : null;
+          openAddDialog();
+        }
+        return;
+      }
+      if (addOpen || event.ctrlKey || event.altKey || event.metaKey) return;
       if (!(active instanceof HTMLElement)) return;
       if (searchOpen && key === "Escape" && !event.repeat && library.current?.contains(active)) {
         event.preventDefault();
@@ -398,11 +408,12 @@ export default function Workspace() {
           }}
           onDelete={deleteArticle} />
       )}
-      <AddArticleDialog
-        open={addOpen}
-        onClose={() => setAddOpen(false)}
-        onSaved={() => { void load(currentView.current.archived); search.refresh(); }}
-      />
+      {addOpen && (
+        <AddArticleDialog
+          onClose={() => setAddOpen(false)}
+          onSaved={() => { void load(currentView.current.archived); search.refresh(); }}
+        />
+      )}
     </div>
   );
 }

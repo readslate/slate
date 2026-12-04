@@ -61,7 +61,8 @@ export function Sidebar({ onAddClick, archived, searching, onSearch, onCollectio
         aria-keyshortcuts="/" aria-pressed={searching} onClick={onSearch}>
         <Icon name="search" />
       </button>
-      <button className="rail-button" title="Add article" aria-label="Add article" onClick={onAddClick}>
+      <button type="button" className="rail-button" title="Add article (Ctrl+K)" aria-label="Add article"
+        aria-keyshortcuts="Control+K" onClick={onAddClick}>
         <Icon name="add" />
       </button>
       <button className="rail-button theme-toggle" title={themeLabel} aria-label={themeLabel}

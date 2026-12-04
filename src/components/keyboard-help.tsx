@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 
 const shortcuts = [
+  ["Ctrl+K", "Add article"],
   ["j / k", "Next or previous article in the list"],
   ["Enter", "Open the focused article"],
   ["e", "Archive or move to Library"],
