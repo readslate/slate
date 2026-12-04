@@ -59,6 +59,7 @@ export default function Workspace() {
   const navigate = useNavigate();
   const closeButton = useRef<HTMLButtonElement>(null);
   const focusButton = useRef<HTMLButtonElement>(null);
+  const themeButton = useRef<HTMLButtonElement>(null);
   const lastArticle = useRef<string | undefined>(undefined);
   const currentView = useRef({ articleId, archived, home, articles });
   const focused = Boolean(articleId && focus);
@@ -111,10 +112,10 @@ export default function Workspace() {
   }, [searchOpen, articleId, focused, searchFocusRequest]);
 
   useLayoutEffect(() => {
-    if (deleteTarget || helpOpen || !returnFocus.current) return;
+    if (addOpen || deleteTarget || helpOpen || !returnFocus.current) return;
     returnFocus.current.focus({ preventScroll: true });
     returnFocus.current = null;
-  }, [deleteTarget, helpOpen]);
+  }, [addOpen, deleteTarget, helpOpen]);
 
   useLayoutEffect(() => {
     if (!focusAfterAction) return;
@@ -194,10 +195,27 @@ export default function Workspace() {
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       const { key } = event;
-      if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey ||
-          addOpen || deleteTarget || helpOpen || document.querySelector(":popover-open")) return;
+      if (event.defaultPrevented || event.isComposing || deleteTarget || helpOpen ||
+          document.querySelector(":popover-open")) return;
 
       const active = document.activeElement;
+      if (key.toLowerCase() === "k" && event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
+        if (reader.current?.querySelector(".highlight-trash")) return;
+        event.preventDefault();
+        if (!event.repeat && !addOpen) {
+          returnFocus.current = active instanceof HTMLElement ? active : null;
+          openAddDialog();
+        }
+        return;
+      }
+      if (addOpen) return;
+      if (key.toLowerCase() === "d" && event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey) {
+        if (reader.current?.querySelector(".highlight-trash")) return;
+        event.preventDefault();
+        if (!event.repeat) themeButton.current?.click();
+        return;
+      }
+      if (event.ctrlKey || event.altKey || event.metaKey) return;
       if (!(active instanceof HTMLElement)) return;
       if (searchOpen && key === "Escape" && !event.repeat && library.current?.contains(active)) {
         event.preventDefault();
@@ -300,7 +318,7 @@ export default function Workspace() {
   return (
     <div className="workspace" data-reading={Boolean(articleId)} data-focus={focused}>
       <Sidebar onAddClick={openAddDialog} archived={archived} searching={searchOpen}
-        onSearch={openSearch} onCollection={closeSearch} />
+        onSearch={openSearch} onCollection={closeSearch} themeButtonRef={themeButton} />
       <section
         ref={library}
         className="library-pane"
@@ -398,11 +416,12 @@ export default function Workspace() {
           }}
           onDelete={deleteArticle} />
       )}
-      <AddArticleDialog
-        open={addOpen}
-        onClose={() => setAddOpen(false)}
-        onSaved={() => { void load(currentView.current.archived); search.refresh(); }}
-      />
+      {addOpen && (
+        <AddArticleDialog
+          onClose={() => setAddOpen(false)}
+          onSaved={() => { void load(currentView.current.archived); search.refresh(); }}
+        />
+      )}
     </div>
   );
 }

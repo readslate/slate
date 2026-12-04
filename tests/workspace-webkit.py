@@ -124,6 +124,21 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   const visible = element => !!element.getClientRects().length;
   const button = text => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === text);
   const close = () => find('button[aria-label="Close article"]');
+  const press = (key, options = {}) => (document.activeElement || document.body)
+    .dispatchEvent(new KeyboardEvent('keydown', {key, bubbles:true, cancelable:true, ...options}));
+  const addShortcut = (options = {}) => press('k', {ctrlKey:true, ...options});
+  const themeShortcut = (options = {}) => press('D', {altKey:true, shiftKey:true, ...options});
+  const darkTheme = () => document.documentElement.classList.contains('dark');
+  const urlField = () => find('[role="dialog"][aria-label="Add article"] input[type=url]');
+  const openAddWithShortcut = async () => {
+    check(!addShortcut(), 'Ctrl+K prevents the default key action');
+    await wait(() => urlField());
+    check(document.activeElement === urlField(), 'Add article focuses the URL from ' + location.pathname);
+  };
+  const typeIn = (field, text) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, text);
+    field.dispatchEvent(new Event('input', {bubbles:true}));
+  };
   const wide = innerWidth >= 960;
   await wait(() => button('Retry'));
   if (location.pathname !== '/') {
@@ -135,6 +150,20 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   const reader = find('.reader-pane');
   const rail = find('.app-rail');
   const libraryLink = rail.querySelector('a[aria-label="Library"]');
+  const railAdd = rail.querySelector('button[aria-label="Add article"]');
+  const themeButton = rail.querySelector('.theme-toggle');
+  const initialTheme = darkTheme();
+  check(themeButton.getAttribute('aria-keyshortcuts') === 'Alt+Shift+D' && themeButton.title.includes('Alt+Shift+D'),
+        'The theme button advertises Alt+Shift+D');
+  check(themeShortcut({ctrlKey:true}), 'A chord with extra modifiers is left alone');
+  themeShortcut({repeat:true});
+  await frame();
+  check(darkTheme() === initialTheme, 'Modified and held chords leave the theme alone');
+  window.webkit.messageHandlers.key.postMessage('Alt+Shift+D');
+  await wait(() => darkTheme() !== initialTheme);
+  check(localStorage.getItem('theme') === (initialTheme ? 'light' : 'dark'), 'Alt+Shift+D persists the theme');
+  themeButton.click();
+  await wait(() => darkTheme() === initialTheme);
   check(libraryLink.getAttribute('aria-current') === 'location', 'Library is current on home');
   check(visible(rail) && visible(pane) && visible(reader) === wide, 'Home pane visibility');
   const homeWidth = pane.offsetWidth;
@@ -143,14 +172,21 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   listState = 'empty';
   button('Retry').click();
   await wait(() => button('Add your first article'));
-  button('Add your first article').click();
-  await wait(() => find('input'));
-  const input = find('input');
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'https://example.test/20');
-  input.dispatchEvent(new Event('input', {bubbles:true}));
+  railAdd.focus();
+  addShortcut({repeat:true});
+  check(addShortcut({shiftKey:true}) && addShortcut({altKey:true}) && addShortcut({metaKey:true}) &&
+        addShortcut({isComposing:true}), 'Modified and composing chords are left alone');
+  await frame();
+  check(!urlField(), 'A repeated or modified chord cannot open Add article');
+  await openAddWithShortcut();
+  const input = urlField();
+  typeIn(input, 'https://example.test/20');
   await wait(() => !button('Save article').disabled);
-  button('Save article').click();
-  await wait(() => link(20) && !find('input'));
+  check(!addShortcut({repeat:true}) && !addShortcut(), 'Ctrl+K is consumed while Add article is open');
+  await frame();
+  check(urlField() === input && input.value === 'https://example.test/20', 'Repeated Ctrl+K keeps the URL draft');
+  window.webkit.messageHandlers.key.postMessage('Return');
+  await wait(() => link(20) && !urlField() && document.activeElement === railAdd);
   const excerpt = link(20).querySelector('p:last-child');
   const lineHeight = parseFloat(getComputedStyle(excerpt).lineHeight);
   check(Math.abs(excerpt.offsetHeight - 2 * lineHeight) <= 1, 'Long descriptions occupy two lines');
@@ -265,6 +301,16 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
     check(Math.abs(find('article pre').getBoundingClientRect().top - top) < 2, 'Passage retained');
     check(!visible(rail) && !button('Show library'), 'Focus hides library controls');
     focus.focus();
+    const focusTheme = darkTheme();
+    themeShortcut();
+    await wait(() => darkTheme() !== focusTheme);
+    check(document.activeElement === focus && !visible(rail), 'Theme shortcut preserves reader focus mode');
+    themeShortcut();
+    await wait(() => darkTheme() === focusTheme);
+    await openAddWithShortcut();
+    window.webkit.messageHandlers.key.postMessage('Escape');
+    await wait(() => !urlField() && document.activeElement === focus);
+    check(!visible(pane) && location.pathname === '/read/20', 'Add article preserves reader focus mode');
     window.webkit.messageHandlers.key.postMessage('F11');
     await wait(() => visible(pane));
     check(Math.abs(find('article pre').getBoundingClientRect().top - top) < 2, 'Exit focus retains passage');
@@ -382,8 +428,6 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   await wait(() => location.pathname === '/' && !link(21) && !find('dialog[open]'));
   await wait(() => document.activeElement === link(22) || document.activeElement === link(23));
 
-  const press = (key, options = {}) => (document.activeElement || document.body)
-    .dispatchEvent(new KeyboardEvent('keydown', {key, bubbles:true, cancelable:true, ...options}));
   find('.library-scroll').focus();
   press('k');
   check(document.activeElement === link(49), 'k enters the list at the last row');
@@ -396,19 +440,29 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   check(document.activeElement === link(1), 'Held j advances the focused row');
   press('?', {shiftKey:true});
   await wait(() => find('dialog[open]')?.textContent.includes('Keyboard shortcuts'));
+  check([...find('dialog[open]').querySelectorAll('kbd')].some(key => key.textContent === 'Ctrl+K'),
+        'Keyboard help lists Ctrl+K');
+  check([...find('dialog[open]').querySelectorAll('kbd')].some(key => key.textContent === 'Alt+Shift+D'),
+        'Keyboard help lists Alt+Shift+D');
+  check(addShortcut(), 'Keyboard help keeps ownership of its keys');
   window.webkit.messageHandlers.key.postMessage('Escape');
   await wait(() => !find('dialog[open]'));
-  check(document.activeElement === link(1), 'Help restores focus');
+  check(!urlField() && document.activeElement === link(1), 'Help restores focus');
   press('#', {shiftKey:true});
   await wait(() => find('dialog[open]')?.textContent.includes('Article 1'));
   check(document.activeElement === button('Cancel'), 'Keyboard delete focuses Cancel');
+  check(addShortcut(), 'Delete confirmation keeps ownership of its keys');
   press('e');
   button('Cancel').click();
   await wait(() => !find('dialog[open]'));
-  check(document.activeElement === link(1), 'Cancel returns to the row');
+  check(!urlField() && document.activeElement === link(1), 'Cancel returns to the row');
   press('Enter');
   await wait(() => location.pathname === '/read/1' && readerActions());
   check(document.activeElement === close(), 'Opening with Enter moves focus into the reader');
+  await openAddWithShortcut();
+  window.webkit.messageHandlers.key.postMessage('Escape');
+  await wait(() => !urlField() && document.activeElement === close());
+  check(location.pathname === '/read/1', 'Escape dismisses Add article without closing the reader');
   getSelection().selectAllChildren(find('.reader-content p'));
   press('e');
   press('#', {shiftKey:true});
@@ -417,7 +471,9 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   await openMenu(readerActions());
   press('e');
   press('#', {shiftKey:true});
-  check(menu() && !find('dialog[open]'), 'Open menu owns its keys');
+  check(addShortcut(), 'Open article menu keeps ownership of Ctrl+K');
+  await frame();
+  check(menu() && !find('dialog[open]') && !urlField(), 'Open menu owns its keys');
   window.webkit.messageHandlers.key.postMessage('Escape');
   await wait(() => !menu());
   press('Escape');
@@ -427,27 +483,31 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   rail.querySelector('[aria-label="Archive"]').click();
   await wait(() => location.pathname === '/archive' && link(1));
   link(1).focus();
+  window.webkit.messageHandlers.key.postMessage('Ctrl+k');
+  await wait(() => urlField() && document.activeElement === urlField());
+  button('Cancel').click();
+  await wait(() => !urlField() && document.activeElement === link(1));
+  check(location.pathname === '/archive', 'Add article preserves Archive');
   press('Enter');
   await wait(() => location.pathname === '/archive/read/1' && readerActions());
   press('e');
   await wait(() => location.pathname === '/archive' && !link(1));
   libraryLink.click();
   await wait(() => link(1));
-  find('button[aria-label="Add article"]').click();
-  await wait(() => find('input'));
+  check(railAdd.title === 'Add article (Ctrl+K)' && railAdd.getAttribute('aria-keyshortcuts') === 'Control+K',
+        'The Add article button advertises Ctrl+K');
+  railAdd.click();
+  await wait(() => urlField() && document.activeElement === urlField());
   press('e');
   press('#', {shiftKey:true});
   check(!find('dialog[open]') && link(1), 'Typing keys in Add Article leaves articles alone');
-  find('input[type=url]').closest('form').querySelector('button[type=button]').click();
-  await wait(() => !find('input[type=url]'));
+  button('Cancel').click();
+  await wait(() => !urlField());
   rows.find(row => row.id === '3').archived = true;
   press('/');
   const field = () => find('input[aria-label="Search saved articles"]');
   await wait(() => field() && document.activeElement === field());
-  const searchFor = text => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field(), text);
-    field().dispatchEvent(new Event('input', {bubbles:true}));
-  };
+  const searchFor = text => typeIn(field(), text);
   searchFor('slow');
   await wait(() => resolveSlowSearch);
   searchFor('phrase');
@@ -456,6 +516,10 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   await frame();
   check(!link(0), 'A late search response cannot replace the latest results');
   check(link(3).textContent.includes('Archived'), 'Archived result is labeled');
+  await openAddWithShortcut();
+  window.webkit.messageHandlers.key.postMessage('Escape');
+  await wait(() => !urlField() && document.activeElement === field());
+  check(field().value === 'phrase', 'Add article preserves the search query');
   press('Enter');
   check(document.activeElement === link(1), 'Enter in the search field focuses the first result');
   press('j');
@@ -530,11 +594,17 @@ def run(url, width):
         WebKit2.UserScriptInjectionTime.START, None, None))
     view = WebKit2.WebView.new_with_user_content_manager(manager)
     def send_key(_, message):
-        key = message.get_js_value().to_string()
+        *modifiers, key = message.get_js_value().to_string().split('+')
+        masks = {'Ctrl': Gdk.ModifierType.CONTROL_MASK, 'Alt': Gdk.ModifierType.MOD1_MASK,
+                 'Shift': Gdk.ModifierType.SHIFT_MASK}
+        state = Gdk.ModifierType(0)
+        for modifier in modifiers:
+            state |= masks[modifier]
         for kind in (Gdk.EventType.KEY_PRESS, Gdk.EventType.KEY_RELEASE):
             event = Gdk.Event.new(kind)
             event.window = view.get_window()
             event.keyval = Gdk.keyval_from_name(key)
+            event.state = state
             event.set_device(view.get_display().get_default_seat().get_keyboard())
             view.event(event)
 
