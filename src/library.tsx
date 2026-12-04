@@ -59,6 +59,7 @@ export default function Workspace() {
   const navigate = useNavigate();
   const closeButton = useRef<HTMLButtonElement>(null);
   const focusButton = useRef<HTMLButtonElement>(null);
+  const themeButton = useRef<HTMLButtonElement>(null);
   const lastArticle = useRef<string | undefined>(undefined);
   const currentView = useRef({ articleId, archived, home, articles });
   const focused = Boolean(articleId && focus);
@@ -207,7 +208,14 @@ export default function Workspace() {
         }
         return;
       }
-      if (addOpen || event.ctrlKey || event.altKey || event.metaKey) return;
+      if (addOpen) return;
+      if (key.toLowerCase() === "d" && event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey) {
+        if (reader.current?.querySelector(".highlight-trash")) return;
+        event.preventDefault();
+        if (!event.repeat) themeButton.current?.click();
+        return;
+      }
+      if (event.ctrlKey || event.altKey || event.metaKey) return;
       if (!(active instanceof HTMLElement)) return;
       if (searchOpen && key === "Escape" && !event.repeat && library.current?.contains(active)) {
         event.preventDefault();
@@ -310,7 +318,7 @@ export default function Workspace() {
   return (
     <div className="workspace" data-reading={Boolean(articleId)} data-focus={focused}>
       <Sidebar onAddClick={openAddDialog} archived={archived} searching={searchOpen}
-        onSearch={openSearch} onCollection={closeSearch} />
+        onSearch={openSearch} onCollection={closeSearch} themeButtonRef={themeButton} />
       <section
         ref={library}
         className="library-pane"

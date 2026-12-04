@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type Ref } from "react";
 import { Link } from "react-router-dom";
 
 const paths = {
@@ -31,12 +31,13 @@ export function Icon({ name }: { name: keyof typeof paths | "more" }) {
   );
 }
 
-export function Sidebar({ onAddClick, archived, searching, onSearch, onCollection }: {
+export function Sidebar({ onAddClick, archived, searching, onSearch, onCollection, themeButtonRef }: {
   onAddClick: () => void;
   archived: boolean;
   searching: boolean;
   onSearch: () => void;
   onCollection: () => void;
+  themeButtonRef: Ref<HTMLButtonElement>;
 }) {
   const [dark, setDark] = useState(() => {
     const saved = localStorage.getItem("theme");
@@ -65,8 +66,9 @@ export function Sidebar({ onAddClick, archived, searching, onSearch, onCollectio
         aria-keyshortcuts="Control+K" onClick={onAddClick}>
         <Icon name="add" />
       </button>
-      <button className="rail-button theme-toggle" title={themeLabel} aria-label={themeLabel}
-        onClick={() => setDark(!dark)}>
+      <button ref={themeButtonRef} type="button" className="rail-button theme-toggle"
+        title={`${themeLabel} (Alt+Shift+D)`} aria-label={themeLabel} aria-keyshortcuts="Alt+Shift+D"
+        onClick={() => setDark(current => !current)}>
         <Icon name="theme" />
       </button>
     </nav>

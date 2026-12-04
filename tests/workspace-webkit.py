@@ -127,6 +127,8 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   const press = (key, options = {}) => (document.activeElement || document.body)
     .dispatchEvent(new KeyboardEvent('keydown', {key, bubbles:true, cancelable:true, ...options}));
   const addShortcut = (options = {}) => press('k', {ctrlKey:true, ...options});
+  const themeShortcut = (options = {}) => press('D', {altKey:true, shiftKey:true, ...options});
+  const darkTheme = () => document.documentElement.classList.contains('dark');
   const urlField = () => find('[role="dialog"][aria-label="Add article"] input[type=url]');
   const openAddWithShortcut = async () => {
     check(!addShortcut(), 'Ctrl+K prevents the default key action');
@@ -149,6 +151,19 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   const rail = find('.app-rail');
   const libraryLink = rail.querySelector('a[aria-label="Library"]');
   const railAdd = rail.querySelector('button[aria-label="Add article"]');
+  const themeButton = rail.querySelector('.theme-toggle');
+  const initialTheme = darkTheme();
+  check(themeButton.getAttribute('aria-keyshortcuts') === 'Alt+Shift+D' && themeButton.title.includes('Alt+Shift+D'),
+        'The theme button advertises Alt+Shift+D');
+  check(themeShortcut({ctrlKey:true}), 'A chord with extra modifiers is left alone');
+  themeShortcut({repeat:true});
+  await frame();
+  check(darkTheme() === initialTheme, 'Modified and held chords leave the theme alone');
+  window.webkit.messageHandlers.key.postMessage('Alt+Shift+D');
+  await wait(() => darkTheme() !== initialTheme);
+  check(localStorage.getItem('theme') === (initialTheme ? 'light' : 'dark'), 'Alt+Shift+D persists the theme');
+  themeButton.click();
+  await wait(() => darkTheme() === initialTheme);
   check(libraryLink.getAttribute('aria-current') === 'location', 'Library is current on home');
   check(visible(rail) && visible(pane) && visible(reader) === wide, 'Home pane visibility');
   const homeWidth = pane.offsetWidth;
@@ -286,6 +301,12 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
     check(Math.abs(find('article pre').getBoundingClientRect().top - top) < 2, 'Passage retained');
     check(!visible(rail) && !button('Show library'), 'Focus hides library controls');
     focus.focus();
+    const focusTheme = darkTheme();
+    themeShortcut();
+    await wait(() => darkTheme() !== focusTheme);
+    check(document.activeElement === focus && !visible(rail), 'Theme shortcut preserves reader focus mode');
+    themeShortcut();
+    await wait(() => darkTheme() === focusTheme);
     await openAddWithShortcut();
     window.webkit.messageHandlers.key.postMessage('Escape');
     await wait(() => !urlField() && document.activeElement === focus);
@@ -421,6 +442,8 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   await wait(() => find('dialog[open]')?.textContent.includes('Keyboard shortcuts'));
   check([...find('dialog[open]').querySelectorAll('kbd')].some(key => key.textContent === 'Ctrl+K'),
         'Keyboard help lists Ctrl+K');
+  check([...find('dialog[open]').querySelectorAll('kbd')].some(key => key.textContent === 'Alt+Shift+D'),
+        'Keyboard help lists Alt+Shift+D');
   check(addShortcut(), 'Keyboard help keeps ownership of its keys');
   window.webkit.messageHandlers.key.postMessage('Escape');
   await wait(() => !find('dialog[open]'));
@@ -571,15 +594,17 @@ def run(url, width):
         WebKit2.UserScriptInjectionTime.START, None, None))
     view = WebKit2.WebView.new_with_user_content_manager(manager)
     def send_key(_, message):
-        key = message.get_js_value().to_string()
-        control = key.startswith('Ctrl+')
-        key = key.removeprefix('Ctrl+')
+        *modifiers, key = message.get_js_value().to_string().split('+')
+        masks = {'Ctrl': Gdk.ModifierType.CONTROL_MASK, 'Alt': Gdk.ModifierType.MOD1_MASK,
+                 'Shift': Gdk.ModifierType.SHIFT_MASK}
+        state = Gdk.ModifierType(0)
+        for modifier in modifiers:
+            state |= masks[modifier]
         for kind in (Gdk.EventType.KEY_PRESS, Gdk.EventType.KEY_RELEASE):
             event = Gdk.Event.new(kind)
             event.window = view.get_window()
             event.keyval = Gdk.keyval_from_name(key)
-            if control:
-                event.state = Gdk.ModifierType.CONTROL_MASK
+            event.state = state
             event.set_device(view.get_display().get_default_seat().get_keyboard())
             view.event(event)
 
