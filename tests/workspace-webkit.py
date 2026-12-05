@@ -556,6 +556,33 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
     const position = id === '6' ? anchor.getBoundingClientRect().top - reading.getBoundingClientRect().top + 5 : 540;
     reading.scrollTop = position;
     await wait(() => progress() > 0);
+    const appearance = find('button[aria-label="Appearance"]');
+    appearance.click();
+    await wait(() => find('.appearance:popover-open'));
+    const popup = find('.appearance');
+    check(popup.getBoundingClientRect().left >= 0 && popup.getBoundingClientRect().right <= innerWidth,
+          'Appearance fits the viewport');
+    const oldFraction = progress();
+    popup.querySelector('[aria-label="Increase font size"]').click();
+    await wait(() => getComputedStyle(find('.reader-content')).fontSize === '21px');
+    if (anchor) check(Math.abs(anchor.getBoundingClientRect().top - reading.getBoundingClientRect().top) < 10,
+                      'Resizing keeps the structured passage in view');
+    else check(Math.abs(progress() - oldFraction) < 0.1, 'Resizing retains legacy progress');
+    const fontMenu = popup.querySelector('select');
+    fontMenu.value = 'Literata';
+    fontMenu.dispatchEvent(new Event('change', {bubbles:true}));
+    await wait(() => getComputedStyle(find('.reader-content')).fontFamily.includes('Literata'));
+    await document.fonts.ready;
+    check(document.fonts.check('20px Literata'), 'Bundled reading font loaded');
+    button('Justified').click();
+    await wait(() => getComputedStyle(find('.reader-content p')).textAlign === 'justify');
+    check(JSON.parse(localStorage.getItem('readerTypography')).font === 'Literata', 'Font choice persists');
+    button('Reset').click();
+    await wait(() => getComputedStyle(find('.reader-content')).fontSize === '20px');
+    window.webkit.messageHandlers.key.postMessage('Escape');
+    await wait(() => !find('.appearance:popover-open') && document.activeElement === appearance);
+    reading.scrollTop = position;
+    await frame();
     const previousProgress = progress();
     reading.scrollTop += 1;
     await wait(() => progress() > previousProgress);

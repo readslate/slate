@@ -1,3 +1,5 @@
+import { Appearance } from "@/components/appearance";
+import { families, readTypography, storageKey, widths, type Typography } from "@/lib/typography";
 import { loadReadingArticle, useReadingProgress } from "@/lib/reading-progress";
 import { ArticleContent } from "@/components/article-content";
 import { ArticleActions, type ArticleActionHandlers } from "@/components/article-actions";
@@ -5,7 +7,7 @@ import { HighlightReader } from "@/components/highlight-reader";
 import { errorMessage, type ArticleDTO } from "@/lib/api";
 import { articlePath } from "@/lib/article";
 import { formatDate, formatReadTime } from "@/lib/format";
-import { useEffect, useState, useRef, type ReactNode } from "react";
+import { useEffect, useState, useRef, type CSSProperties, type ReactNode } from "react";
 import { Navigate, useOutletContext, useParams } from "react-router-dom";
 
 // Reader view: loads a single article by id and renders its metadata plus the
@@ -58,14 +60,27 @@ function ReaderPage({ articleId }: { articleId: string }) {
   }
 
   const visibleArticle = article?.archived === actions.archived ? article : null;
-  const progress = useReadingProgress(visibleArticle, scroll);
+  const [type, setType] = useState(readTypography);
+  const { percent: progress, beforeReflow } = useReadingProgress(visibleArticle, scroll, type);
+  function changeTypography(next: Typography) {
+    beforeReflow.current();
+    setType(next);
+    localStorage.setItem(storageKey, JSON.stringify(next));
+  }
+  const fallback = families.Serif.includes(type.font) ? "serif" : families.Mono.includes(type.font) ? "monospace" : "sans-serif";
+  const style = {
+    "--reading-font": `"${type.font}", ${fallback}`,
+    "--reading-code": type.code === "System monospace" ? "var(--font-mono)" : `"${type.code}", monospace`,
+    "--reading-size": `${type.size}px`, "--reading-leading": type.leading,
+    "--reading-width": widths[type.width], "--reading-align": type.alignment === "Left" ? "left" : "justify",
+  } as CSSProperties;
 
   if (article && article.archived !== actions.archived) {
     return <Navigate to={articlePath(articleId, article.archived)} replace />;
   }
 
   return (
-    <>
+    <div className="contents" style={style}>
       <header className="reader-toolbar">
         {controls}
         {article && (
@@ -74,6 +89,7 @@ function ReaderPage({ articleId }: { articleId: string }) {
               <button ref={toggle} className="toolbar-button" aria-expanded={panel}
                 onClick={() => setPanel(!panel)}>Highlights</button>
             )}
+            <Appearance value={type} change={changeTypography} />
             <ArticleActions article={{ id: article.id, title: article.title || "Untitled" }} {...actions} />
           </div>
         )}
@@ -103,7 +119,7 @@ function ReaderPage({ articleId }: { articleId: string }) {
           )}
         </div>
       )}
-    </>
+    </div>
   );
 }
 
@@ -124,11 +140,11 @@ function ArticleHeader({ article }: { article: ArticleDTO }) {
 
   return (
     <header className="border-b border-border pb-8">
-      <h1 className="font-serif text-4xl font-semibold leading-tight tracking-tight">
+      <h1 className="text-[1.8em] font-semibold leading-tight tracking-tight">
         {article.title || "Untitled"}
       </h1>
       {article.description && (
-        <p className="mt-4 font-serif text-lg italic text-muted">
+        <p className="mt-4 text-[1em] italic text-muted">
           {article.description}
         </p>
       )}
