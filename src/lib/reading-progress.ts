@@ -1,4 +1,5 @@
-import { useLayoutEffect, useState, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import type { Typography } from "./typography";
 import { appApi } from "./api";
 import type { ArticleDTO, ReadingProgress } from "./article";
 
@@ -21,8 +22,11 @@ function save(id: string, position: ReadingProgress) {
 
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
 
-export function useReadingProgress(article: ArticleDTO | null, scrollRef: RefObject<HTMLDivElement | null>) {
+export function useReadingProgress(article: ArticleDTO | null, scrollRef: RefObject<HTMLDivElement | null>, typography: Typography) {
   const [percent, setPercent] = useState(0);
+
+  const beforeReflow = useRef<() => void>(() => {});
+  const afterReflow = useRef<() => void>(() => {});
 
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
@@ -75,14 +79,13 @@ export function useReadingProgress(article: ArticleDTO | null, scrollRef: RefObj
       paint();
       if (scroll.scrollTop === observedTop) return;
       observedTop = scroll.scrollTop;
+      revision++;
       userScrolled = true;
       dirty = true;
       timer ??= window.setTimeout(flush, 750);
     }
 
-    function restore() {
-      if (cancelled || userScrolled || !progress) return;
-      const { blockId, blockFraction, fraction } = progress;
+    function restorePosition({ blockId, blockFraction, fraction }: ReadingProgress) {
       const block = blockId && page.querySelector(`[data-text-block="${CSS.escape(blockId)}"]`);
       const rect = block ? block.getBoundingClientRect() : null;
       const end = limit();
@@ -94,9 +97,27 @@ export function useReadingProgress(article: ArticleDTO | null, scrollRef: RefObj
       paint();
     }
 
+    let revision = 0;
+    beforeReflow.current = () => {
+      const anchor = capture();
+      const current = ++revision;
+      userScrolled = true;
+      afterReflow.current = () => {
+        restorePosition(anchor);
+        if (document.fonts.status !== "loaded") {
+          const top = observedTop;
+          void document.fonts.ready.then(() => {
+            if (!cancelled && revision === current && scroll.scrollTop === top) restorePosition(anchor);
+          });
+        }
+      };
+    };
+    function restore() {
+      if (!cancelled && !userScrolled && progress) restorePosition(progress);
+    }
     paint();
-    if (document.fonts.status === "loaded") restore();
-    else void document.fonts.ready.then(restore);
+    restore();
+    if (document.fonts.status !== "loaded") void document.fonts.ready.then(restore);
     const observer = new ResizeObserver(paint);
     observer.observe(scroll);
     observer.observe(page);
@@ -104,6 +125,7 @@ export function useReadingProgress(article: ArticleDTO | null, scrollRef: RefObj
     window.addEventListener("pagehide", flush);
     return () => {
       cancelled = true;
+      beforeReflow.current = afterReflow.current = () => {};
       scroll.removeEventListener("scroll", onScroll);
       window.removeEventListener("pagehide", flush);
       observer.disconnect();
@@ -111,5 +133,9 @@ export function useReadingProgress(article: ArticleDTO | null, scrollRef: RefObj
     };
   }, [article, scrollRef]);
 
-  return percent;
+  useLayoutEffect(() => {
+    afterReflow.current();
+  }, [typography]);
+
+  return { percent, beforeReflow };
 }
