@@ -1,5 +1,5 @@
 ---
-name: No Comments
+name: no-comments
 description: Audit comments in a changed area and remove noise while preserving comments that explain non-obvious intent, invariants, or required tooling directives.
 ---
 

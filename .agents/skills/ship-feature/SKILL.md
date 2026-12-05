@@ -1,5 +1,5 @@
 ---
-name: Ship Feature
+name: ship-feature
 description: Implement a bounded product feature from its expected behavior through code, tests, and verification without expanding scope.
 ---
 

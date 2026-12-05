@@ -1,5 +1,5 @@
 ---
-name: Architect
+name: architect
 description: Settle data shapes, ownership, module boundaries, and contracts before implementing a change that crosses a boundary or locks in a durable design.
 ---
 

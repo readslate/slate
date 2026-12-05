@@ -1,5 +1,5 @@
 ---
-name: Blast Radius
+name: blast-radius
 description: Determine what a seemingly local change could affect by tracing its contracts, consumers, persisted data, and runtime behavior.
 ---
 

@@ -1,5 +1,5 @@
 ---
-name: Investigate
+name: investigate
 description: Build an evidence-based understanding of an existing feature or subsystem before changing it; read-only unless explicitly asked otherwise.
 ---
 

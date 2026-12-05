@@ -1,5 +1,5 @@
 ---
-name: Review
+name: review
 description: Independently review a working-tree or branch diff for correctness, regressions, security, and unnecessary complexity without changing files.
 ---
 

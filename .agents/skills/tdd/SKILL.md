@@ -1,5 +1,5 @@
 ---
-name: TDD
+name: tdd
 description: Fix a bug or add bounded behavior test-first when a reliable local test can demonstrate the expected behavior.
 ---
 
