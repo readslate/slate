@@ -236,7 +236,7 @@ export function HighlightReader({ articleId, document: article, panel, closePane
       {panel && (
         <aside className="highlight-panel" aria-label="Article highlights"
           onKeyDown={event => { if (event.key === "Escape") closePanel(); }}>
-          <header className="library-heading">
+          <header className="highlight-heading">
             <h2>Highlights</h2>
             <button ref={panelClose} className="toolbar-button ml-auto" onClick={closePanel}
               aria-label="Close highlights">×</button>

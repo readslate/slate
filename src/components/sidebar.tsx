@@ -31,13 +31,14 @@ export function Icon({ name }: { name: keyof typeof paths | "more" }) {
   );
 }
 
-export function Sidebar({ onAddClick, archived, searching, onSearch, onCollection, themeButtonRef }: {
+export function Sidebar({ onAddClick, archived, searching, onSearch, onCollection, themeButtonRef, hidden }: {
   onAddClick: () => void;
   archived: boolean;
   searching: boolean;
   onSearch: () => void;
   onCollection: () => void;
   themeButtonRef: Ref<HTMLButtonElement>;
+  hidden: boolean;
 }) {
   const [dark, setDark] = useState(() => {
     const saved = localStorage.getItem("theme");
@@ -50,26 +51,30 @@ export function Sidebar({ onAddClick, archived, searching, onSearch, onCollectio
   const themeLabel = dark ? "Light mode" : "Dark mode";
 
   return (
-    <nav className="app-rail" aria-label="App navigation">
+    <nav className="app-rail" aria-label="App navigation" hidden={hidden}>
       <Link to="/" onClick={onCollection} aria-current={!searching && !archived ? "location" : undefined} className="rail-button" title="Library" aria-label="Library">
         <Icon name="library" />
+        <span>Library</span>
       </Link>
       <Link to="/archive" onClick={onCollection} aria-current={!searching && archived ? "location" : undefined} className="rail-button" title="Archive" aria-label="Archive">
         <Icon name="archive" />
+        <span>Archive</span>
       </Link>
-      <h1 className="mobile-library-title truncate">{searching ? "Search" : archived ? "Archive" : "Library"}</h1>
       <button type="button" className="rail-button" title="Search articles (/)" aria-label="Search articles"
         aria-keyshortcuts="/" aria-pressed={searching} onClick={onSearch}>
         <Icon name="search" />
+        <span>Search</span>
       </button>
       <button type="button" className="rail-button" title="Add article (Ctrl+K)" aria-label="Add article"
         aria-keyshortcuts="Control+K" onClick={onAddClick}>
         <Icon name="add" />
+        <span>Add article</span>
       </button>
       <button ref={themeButtonRef} type="button" className="rail-button theme-toggle"
         title={`${themeLabel} (Alt+Shift+D)`} aria-label={themeLabel} aria-keyshortcuts="Alt+Shift+D"
         onClick={() => setDark(current => !current)}>
         <Icon name="theme" />
+        <span>{themeLabel}</span>
       </button>
     </nav>
   );

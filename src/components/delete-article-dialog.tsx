@@ -20,7 +20,7 @@ export function DeleteArticleDialog({ title, busy, error, onCancel, onDelete }: 
     <dialog ref={dialog} aria-labelledby="delete-article-title" aria-describedby="delete-article-description"
       className="delete-article-dialog"
       onCancel={event => { event.preventDefault(); if (!busy) onCancel(); }}>
-      <h2 id="delete-article-title" className="font-serif text-xl">Delete article?</h2>
+      <h2 id="delete-article-title" className="text-xl font-semibold">Delete article?</h2>
       <p id="delete-article-description" className="mt-2 wrap-anywhere text-sm text-muted">
         “{title}” and its highlights will be permanently removed from Slate.
       </p>

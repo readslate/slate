@@ -56,7 +56,7 @@ export function AddArticleDialog({ onClose, onSaved }: AddArticleDialogProps) {
         aria-modal="true"
         aria-label="Add article"
       >
-        <h2 className="font-serif text-xl">Add article</h2>
+        <h2 className="text-xl font-semibold">Add article</h2>
         <p className="mt-1 text-sm text-muted">
           Paste a link to save it for later.
         </p>
@@ -70,7 +70,7 @@ export function AddArticleDialog({ onClose, onSaved }: AddArticleDialogProps) {
             value={url}
             onChange={(e) => setUrl(e.target.value)}
             disabled={saving}
-            className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm outline-none placeholder:text-muted/70 focus:border-accent disabled:opacity-60"
+            className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm placeholder:text-muted/70 disabled:opacity-60"
           />
           {error && (
             <p className="mt-2 text-sm text-red-600 dark:text-red-400">

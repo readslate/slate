@@ -23,7 +23,7 @@ export function KeyboardHelp({ onClose }: { onClose: () => void }) {
   return (
     <dialog ref={dialog} className="delete-article-dialog" aria-labelledby="keyboard-help-title"
       onCancel={event => { event.preventDefault(); onClose(); }}>
-      <h2 id="keyboard-help-title" className="font-serif text-xl">Keyboard shortcuts</h2>
+      <h2 id="keyboard-help-title" className="text-xl font-semibold">Keyboard shortcuts</h2>
       <dl className="mt-4 grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-2 text-sm">
         {shortcuts.map(([key, description]) => (
           <div key={key} className="contents">

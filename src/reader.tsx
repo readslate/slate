@@ -7,7 +7,7 @@ import { HighlightReader } from "@/components/highlight-reader";
 import { errorMessage, type ArticleDTO } from "@/lib/api";
 import { articlePath } from "@/lib/article";
 import { formatDate, formatReadTime } from "@/lib/format";
-import { useEffect, useState, useRef, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, useRef, type CSSProperties, type ReactNode } from "react";
 import { Navigate, useOutletContext, useParams } from "react-router-dom";
 
 // Reader view: loads a single article by id and renders its metadata plus the
@@ -22,6 +22,7 @@ function ReaderPage({ articleId }: { articleId: string }) {
   const [article, setArticle] = useState<ArticleDTO | null>(null);
   const [panel, setPanel] = useState(false);
   const scroll = useRef<HTMLDivElement>(null);
+  const focusViewport = useRef(true);
   const toggle = useRef<HTMLButtonElement>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -34,6 +35,7 @@ function ReaderPage({ articleId }: { articleId: string }) {
         setLoading(true);
         const result = await loadReadingArticle(articleId);
         if (!cancelled) {
+          focusViewport.current = document.activeElement === scroll.current;
           setArticle(result);
         }
       } catch (err) {
@@ -53,15 +55,27 @@ function ReaderPage({ articleId }: { articleId: string }) {
     };
   }, [articleId]);
 
-  const { controls, actions } = useOutletContext<{ controls: ReactNode; actions: ArticleActionHandlers }>();
+  const { controls, actions, focused } = useOutletContext<{
+    controls: ReactNode; actions: ArticleActionHandlers; focused: boolean;
+  }>();
+  function changePanel(open: boolean) {
+    if (window.matchMedia("(width >= 960px)").matches) beforeReflow.current();
+    setPanel(open);
+  }
   function closePanel() {
-    setPanel(false);
+    changePanel(false);
     toggle.current?.focus();
   }
 
   const visibleArticle = article?.archived === actions.archived ? article : null;
   const [type, setType] = useState(readTypography);
-  const { percent: progress, beforeReflow } = useReadingProgress(visibleArticle, scroll, type);
+  const { percent: progress, beforeReflow } = useReadingProgress(visibleArticle, scroll, type, panel);
+  useLayoutEffect(() => {
+    if (focusViewport.current && scroll.current) {
+      scroll.current.focus({ preventScroll: true });
+      focusViewport.current = false;
+    }
+  }, [visibleArticle]);
   function changeTypography(next: Typography) {
     beforeReflow.current();
     setType(next);
@@ -83,11 +97,11 @@ function ReaderPage({ articleId }: { articleId: string }) {
     <div className="contents" style={style}>
       <header className="reader-toolbar">
         {controls}
-        {article && (
-          <div className="ml-auto flex items-center gap-1">
+        {article && !focused && (
+          <div className="reader-tools ml-auto flex items-center gap-1">
             {article.document && (
               <button ref={toggle} className="toolbar-button" aria-expanded={panel}
-                onClick={() => setPanel(!panel)}>Highlights</button>
+                onClick={() => changePanel(!panel)}>Highlights</button>
             )}
             <Appearance value={type} change={changeTypography} />
             <ArticleActions article={{ id: article.id, title: article.title || "Untitled" }} {...actions} />

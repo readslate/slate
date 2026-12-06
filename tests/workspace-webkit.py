@@ -23,7 +23,7 @@ class Assets(SimpleHTTPRequestHandler):
         super().__init__(*args, directory=DIST)
 
     def do_GET(self):
-        if self.path.startswith("/read/") or self.path.startswith("/archive"):
+        if self.path.startswith("/read/") or self.path in ("/library", "/archive") or self.path.startswith("/archive/read/"):
             self.path = "/index.html"
         super().do_GET()
 
@@ -147,7 +147,6 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
     await wait(() => location.pathname === '/' && !close());
   }
   const pane = find('.library-pane');
-  const reader = find('.reader-pane');
   const rail = find('.app-rail');
   const libraryLink = rail.querySelector('a[aria-label="Library"]');
   const railAdd = rail.querySelector('button[aria-label="Add article"]');
@@ -165,10 +164,14 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   themeButton.click();
   await wait(() => darkTheme() === initialTheme);
   check(libraryLink.getAttribute('aria-current') === 'location', 'Library is current on home');
-  check(visible(rail) && visible(pane) && visible(reader) === wide, 'Home pane visibility');
+  check(visible(rail) && visible(pane) && !find('.reader-pane'), 'Library opens without a reader pane');
   const homeWidth = pane.offsetWidth;
-  const readerLeft = reader.getBoundingClientRect().left;
-  check(!wide || (homeWidth === 300 && readerLeft === 352), 'Desktop home geometry');
+  const railWidth = rail.offsetWidth;
+  const compact = innerWidth < 640;
+  check(compact ? homeWidth === innerWidth : homeWidth + railWidth === innerWidth,
+        'The collection fills the area beside or below the navigation');
+  check(visible(libraryLink.querySelector('span')) !== compact, 'Navigation labels collapse on narrow windows');
+  check(getComputedStyle(find('.collection-header h1')).fontFamily.includes('Inter'), 'Collection chrome uses Inter');
   listState = 'empty';
   button('Retry').click();
   await wait(() => button('Add your first article'));
@@ -208,8 +211,8 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   const selectionColor = getComputedStyle(prose, '::selection').backgroundColor;
   const dark = document.documentElement.classList.contains('dark');
   const background = element => getComputedStyle(element).backgroundColor;
-  check(background(rail) === background(pane) && background(pane) !== background(reader),
-        'Rail and library share a surface distinct from the reader');
+  check(background(rail) !== background(pane) && background(pane) === background(find('.reader-pane')),
+        'Collection and reader share a surface distinct from navigation');
   check(background(libraryLink) === background(link(20)) && background(link(20)) !== background(pane),
         'Current collection and article use the same distinct selection fill');
   check(parseFloat(getComputedStyle(link(20).closest('ul')).rowGap) > 0 &&
@@ -223,8 +226,10 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   selection.removeAllRanges();
   await frame();
   const anchor = find('[data-text-block="1"] a');
+  const readerScroll = find('.reader-scroll');
+  const hasOutline = element => getComputedStyle(element).outlineStyle !== 'none';
   anchor.scrollIntoView({block:'center'});
-  find('.reader-scroll').focus({preventScroll:true});
+  readerScroll.focus({preventScroll:true});
   await frame();
   selection.setBaseAndExtent(find('[data-text-block="2"]').firstChild, 1, anchor.firstChild, 0);
   await wait(() => button('Highlight') && !button('Highlight').disabled);
@@ -263,7 +268,9 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
 
   button('Highlights').click();
   await wait(() => find('.highlight-panel'));
-  check(!visible(pane) && !visible(rail), 'Highlights panel tucks away library');
+  check(!visible(pane) && !visible(rail), 'Highlights belong to the standalone reader');
+  check(getComputedStyle(find('.highlight-panel')).position === (wide ? 'static' : 'absolute'),
+        'Highlights use a right sidebar on wide windows and an overlay on narrow ones');
   find('.highlight-quote').click();
   check(document.activeElement.matches('mark'), 'Jump focuses marked text');
   if (!wide) {
@@ -291,10 +298,27 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   const scroll = find('.reader-scroll');
   check(libraryLink.getAttribute('aria-current') === 'location' && link(20).getAttribute('aria-current') === 'page',
         'Library and selected article are both current');
-  check(find('.reader-pane') === reader && find('.library-pane') === pane, 'Stable workspace panes');
-  check(visible(pane) === wide, 'Responsive list visibility');
-  check(!wide || (pane.offsetWidth === homeWidth && reader.getBoundingClientRect().left === readerLeft), 'Opening preserves pane widths');
+  check(find('.reader-pane').offsetWidth === innerWidth && !visible(pane) && !visible(rail),
+        'The reader takes the full window at every width');
   check(scroll.scrollWidth === scroll.clientWidth, 'Wide code contained within article');
+  if (wide) {
+    const passage = find('[data-text-block="10"]');
+    const atPassage = () => {
+      const top = scroll.getBoundingClientRect().top;
+      const box = passage.getBoundingClientRect();
+      return box.top < top && box.bottom > top;
+    };
+    passage.scrollIntoView({block:'start'});
+    scroll.scrollTop += 8;
+    await frame();
+    check(atPassage(), 'The test passage is at the top of the reader');
+    button('Highlights').click();
+    await wait(() => find('.highlight-panel'));
+    check(atPassage(), 'Opening the Highlights sidebar keeps the same passage in view');
+    find('[aria-label="Close highlights"]').click();
+    await wait(() => !find('.highlight-panel'));
+    check(atPassage(), 'Closing the Highlights sidebar keeps the same passage in view');
+  }
   scroll.scrollTop = scroll.scrollHeight;
   check(scroll.scrollTop > 0 && close().getBoundingClientRect().top >= 0, 'Navigation at article end');
   if (wide) {
@@ -302,8 +326,11 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
     const focus = find('.focus-toggle');
     const toolbarGap = () => focus.getBoundingClientRect().left - close().getBoundingClientRect().right;
     check(toolbarGap() >= 0 && toolbarGap() <= 8, 'Focus sits beside Close');
-    focus.dispatchEvent(new KeyboardEvent('keydown', {key:'F11', bubbles:true, cancelable:true}));
-    await wait(() => !visible(pane));
+    const highlights = button('Highlights');
+    highlights.focus();
+    press('F11');
+    await wait(() => !button('Highlights'));
+    check(document.activeElement === focus, 'Focus mode moves focus out of hidden tools');
     check(focus.title === 'Exit focus (F11)', 'Focus tooltip shows F11');
     check(toolbarGap() >= 0 && toolbarGap() <= 8, 'Exit focus sits beside Close');
     check(Math.abs(find('article pre').getBoundingClientRect().top - top) < 2, 'Passage retained');
@@ -320,8 +347,10 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
     await wait(() => !urlField() && document.activeElement === focus);
     check(!visible(pane) && location.pathname === '/read/20', 'Add article preserves reader focus mode');
     window.webkit.messageHandlers.key.postMessage('F11');
-    await wait(() => visible(pane));
+    await wait(() => button('Highlights'));
     check(Math.abs(find('article pre').getBoundingClientRect().top - top) < 2, 'Exit focus retains passage');
+    close().click();
+    await wait(() => visible(pane));
     link(21).click();
     await wait(() => find('article')?.textContent.includes('Legacy text'));
     check(!find('.reader-scroll').scrollTop && !button('Highlights'), 'Legacy article opens at its beginning');
@@ -336,15 +365,15 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
           find('.reader-page header').textContent.includes('Journal') &&
           !find('.reader-page header').textContent.includes('Saved '), 'Reader shows source subtitle, publisher, and publication date');
     button('Focus').click();
-    await wait(() => !visible(pane));
+    await wait(() => find('.focus-toggle')?.getAttribute('aria-pressed') === 'true');
     check(link(21).getAttribute('aria-current') === 'page', 'Selected row');
   }
   const selected = wide ? 21 : 20;
   close().focus();
   window.webkit.messageHandlers.key.postMessage('Return');
   await wait(() => location.pathname === '/' && document.activeElement === link(selected));
-  check(visible(rail) && visible(pane) && visible(reader) === wide && !close(), 'Close clears reader');
-  check(pane.offsetWidth === homeWidth && reader.getBoundingClientRect().left === readerLeft, 'Close restores home geometry');
+  check(visible(rail) && visible(pane) && !find('.reader-pane'), 'Close returns to the standalone library');
+  check(pane.offsetWidth === homeWidth, 'Close restores collection geometry');
   const bounds = link(selected).getBoundingClientRect();
   check(bounds.top >= -1 && bounds.bottom <= innerHeight + 1, `Selected row visible in overview (${bounds.top}, ${bounds.bottom} of ${innerHeight}, list ${find('.library-scroll').scrollTop})`);
   history.back();
@@ -394,27 +423,17 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   libraryLink.click();
   await wait(() => link(21));
 
-  if (wide) {
-    link(20).click();
-    await wait(() => find('article pre'));
-    const currentScroll = find('.reader-scroll');
-    currentScroll.scrollTop = 400;
-    link(22).scrollIntoView({block:'center'});
-    await openMenu(rowActions(22));
-    choose('Archive');
-    await wait(() => !link(22));
-    check(location.pathname === '/read/20' && currentScroll === find('.reader-scroll') && currentScroll.scrollTop === 400,
-          'Moving another article leaves the reader in place');
-    close().click();
-    await wait(() => !close());
-    history.pushState(null, '', '/read/22');
-    window.dispatchEvent(new PopStateEvent('popstate'));
-    await wait(() => location.pathname === '/archive/read/22' && readerActions());
-    close().click();
-    await wait(() => location.pathname === '/archive' && !close());
-    libraryLink.click();
-    await wait(() => link(21));
-  }
+  link(22).scrollIntoView({block:'center'});
+  await openMenu(rowActions(22));
+  choose('Archive');
+  await wait(() => !link(22));
+  history.pushState(null, '', '/read/22');
+  window.dispatchEvent(new PopStateEvent('popstate'));
+  await wait(() => location.pathname === '/archive/read/22' && readerActions());
+  close().click();
+  await wait(() => location.pathname === '/archive' && document.activeElement === link(22));
+  libraryLink.click();
+  await wait(() => link(21));
 
   await openMenu(rowActions(21));
   choose('Delete');
@@ -436,7 +455,10 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   await wait(() => location.pathname === '/' && !link(21) && !find('dialog[open]'));
   await wait(() => document.activeElement === link(22) || document.activeElement === link(23));
 
-  find('.library-scroll').focus();
+  const libraryScroll = find('.library-scroll');
+  libraryScroll.focus();
+  check(document.activeElement === libraryScroll && !hasOutline(libraryScroll),
+        'The library scroll pane can take focus without a full-pane outline');
   press('k');
   check(document.activeElement === link(49), 'k enters the list at the last row');
   find('.library-scroll').focus();
@@ -446,6 +468,18 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   check(document.activeElement === link(0), 'k stops at the first row');
   press('j', {repeat:true});
   check(document.activeElement === link(1), 'Held j advances the focused row');
+  window.webkit.messageHandlers.key.postMessage('k');
+  await wait(() => document.activeElement === link(0));
+  window.webkit.messageHandlers.key.postMessage('j');
+  await wait(() => document.activeElement === link(1));
+  const focusColor = darkTheme() ? 'rgb(154, 156, 162)' : 'rgb(106, 108, 113)';
+  check(hasOutline(link(1)) && getComputedStyle(link(1)).outlineColor === focusColor,
+        'Focused library rows retain a neutral indicator');
+  window.webkit.messageHandlers.key.postMessage('Tab');
+  await wait(() => document.activeElement === rowActions(1));
+  check(hasOutline(rowActions(1)) && getComputedStyle(rowActions(1)).outlineColor === focusColor,
+        'Focused buttons use the same neutral indicator');
+  link(1).focus();
   press('?', {shiftKey:true});
   await wait(() => find('dialog[open]')?.textContent.includes('Keyboard shortcuts'));
   check([...find('dialog[open]').querySelectorAll('kbd')].some(key => key.textContent === 'Ctrl+K'),
@@ -466,10 +500,13 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   check(!urlField() && document.activeElement === link(1), 'Cancel returns to the row');
   press('Enter');
   await wait(() => location.pathname === '/read/1' && readerActions());
-  check(document.activeElement === close(), 'Opening with Enter moves focus into the reader');
+  const openedViewport = find('.reader-scroll');
+  check(document.activeElement === openedViewport, 'Opening with Enter focuses the article viewport');
+  check(press('j') && press('k') && document.activeElement === openedViewport,
+        'List navigation keys leave reader focus in place');
   await openAddWithShortcut();
   window.webkit.messageHandlers.key.postMessage('Escape');
-  await wait(() => !urlField() && document.activeElement === close());
+  await wait(() => !urlField() && document.activeElement === openedViewport);
   check(location.pathname === '/read/1', 'Escape dismisses Add article without closing the reader');
   getSelection().selectAllChildren(find('.reader-content p'));
   press('e');
@@ -534,8 +571,7 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   check(document.activeElement === link(3), 'j navigates search results');
   press('Enter');
   await wait(() => location.pathname === '/archive/read/3' && readerActions());
-  check(field().value === 'phrase' && visible(find('.library-pane')) === wide,
-        'Opening a result preserves the query and wide explorer');
+  check(field().value === 'phrase' && !visible(pane), 'Opening a result preserves the query offscreen');
   press('Escape');
   await wait(() => location.pathname === '/archive' && document.activeElement === link(3));
   press('e');
@@ -547,6 +583,11 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   await wait(() => find('.library-list [role="alert"]')?.textContent === 'Search failed');
   button('Retry').click();
   await wait(() => link(3));
+  link(3).click();
+  await wait(() => location.pathname === '/read/3' && readerActions());
+  press('/');
+  await wait(() => location.pathname === '/' && visible(pane) && document.activeElement === field());
+  check(field().value === 'retry', 'Search from the reader returns to the collection and restores the query');
   field().focus();
   press('Escape');
   await wait(() => !field());
@@ -559,6 +600,7 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
     link(id).click();
     await wait(() => find('.reader-page article') || find('article .reader-content'));
     const reading = find('.reader-scroll');
+    check(document.activeElement === reading, 'Structured and legacy articles open with viewport focus');
     await document.fonts.ready;
     const anchor = find('[data-text-block="10"]');
     const position = id === '6' ? anchor.getBoundingClientRect().top - reading.getBoundingClientRect().top + 5 : 540;
@@ -608,6 +650,24 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   }
   link('8').click();
   await wait(() => progress() === 100);
+  close().click();
+  await wait(() => !close());
+  link(20).click();
+  await wait(() => find('.reader-content p'));
+  await document.fonts.ready;
+  const viewport = find('.reader-scroll');
+  check(document.activeElement === viewport, 'Clicking an article focuses the viewport after loading');
+  viewport.scrollTop = 0;
+  window.webkit.messageHandlers.key.postMessage('Down');
+  await wait(() => viewport.scrollTop > 0);
+  check(document.activeElement === viewport && !hasOutline(viewport),
+        'Arrow keys scroll the focused reader without outlining its viewport');
+  window.webkit.messageHandlers.key.postMessage('Escape');
+  await wait(() => !close() && document.activeElement === link(20));
+  history.pushState(null, '', '/library');
+  window.dispatchEvent(new PopStateEvent('popstate'));
+  await wait(() => visible(pane) && !find('.reader-pane'));
+  check(find('.collection-header h1').textContent === 'Library', 'The Library is also available at /library');
   return innerWidth + 'px passed';
 })().then(value => window.webkit.messageHandlers.result.postMessage(value),
           err => window.webkit.messageHandlers.result.postMessage(String(err)));
@@ -649,6 +709,11 @@ def run(url, width):
     window.set_default_size(width, 760)
     window.add(view)
     window.show_all()
+    view.grab_focus()
+    focus = Gdk.Event.new(Gdk.EventType.FOCUS_CHANGE)
+    focus.focus_change.window = view.get_window()
+    focus.focus_change.in_ = True
+    view.send_focus_change(focus)
     view.load_uri(url if width in (960, 390) else url + 'read/20')
     deadline = GLib.timeout_add_seconds(12, lambda: Gtk.main_quit())
     Gtk.main()
