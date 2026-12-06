@@ -5,6 +5,7 @@ use std::time::Duration;
 use url::Url;
 
 pub(crate) mod metadata;
+mod x_article;
 use metadata::Metadata;
 
 const MIN_TEXT: usize = 120;
@@ -65,26 +66,66 @@ pub async fn fetch(client: &reqwest::Client, url: Url) -> Result<(String, Url), 
 pub fn article(source: &str, base: &Url) -> Result<Extracted, String> {
     let page = Html::parse_document(source);
     let structured = Metadata::structured(&page);
-    for root in article_roots(&page) {
-        let metadata = Metadata::read(&page, root, base, &structured);
-        let semantic = metadata.article_entity
-            || std::iter::once(root)
-                .chain(root.ancestors().filter_map(ElementRef::wrap))
-                .any(|element| element.value().name() == "article");
-        let Some(body) = convert_body(root, base, &metadata.title) else {
-            continue;
-        };
-        if body.length < MIN_TEXT && !(semantic && body.has_prose) {
-            continue;
+    let host = base.host_str().unwrap_or_default();
+    if let [_, "article", id] = base.path().trim_matches('/').split('/').collect::<Vec<_>>()[..] {
+        if matches!(
+            host,
+            "x.com" | "www.x.com" | "twitter.com" | "www.twitter.com"
+        ) && !id.is_empty()
+            && id.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return x_article::body(&page, id)
+                .and_then(|html| {
+                    let fragment = Html::parse_fragment(&html);
+                    extract_root(&page, fragment.root_element(), base, &structured, true)
+                })
+                .ok_or_else(|| "X did not provide readable content for this article".into());
         }
-        return Ok(Extracted {
-            metadata,
-            html: body.html,
-            text: body.text,
-            document: body.document,
-        });
     }
-    Err("Could not find readable article content".into())
+    let substack = host == "substack.com"
+        || host.ends_with(".substack.com")
+        || page
+            .select(&select("meta[property='og:image']"))
+            .filter_map(|meta| meta.attr("content"))
+            .filter_map(|image| Url::parse(image).ok())
+            .any(|image| image.host_str() == Some("substackcdn.com"));
+    if substack && base.path().starts_with("/p/") {
+        return page
+            .select(&select(".body.markup"))
+            .filter(|root| !noisy(*root))
+            .find_map(|root| extract_root(&page, root, base, &structured, true))
+            .ok_or_else(|| "Substack did not provide readable content for this post".into());
+    }
+    article_roots(&page)
+        .into_iter()
+        .find_map(|root| extract_root(&page, root, base, &structured, false))
+        .ok_or_else(|| "Could not find readable article content".into())
+}
+
+fn extract_root(
+    page: &Html,
+    root: ElementRef<'_>,
+    base: &Url,
+    structured: &[serde_json::Value],
+    trusted_root: bool,
+) -> Option<Extracted> {
+    let metadata = Metadata::read(page, root, base, structured);
+    let semantic = metadata.article_entity
+        || std::iter::once(root)
+            .chain(root.ancestors().filter_map(ElementRef::wrap))
+            .any(|element| element.value().name() == "article");
+    let body = convert_body(root, base, &metadata.title)?;
+    if (trusted_root && (!body.has_prose || body.document.is_none()))
+        || (body.length < MIN_TEXT && !((semantic || trusted_root) && body.has_prose))
+    {
+        return None;
+    }
+    Some(Extracted {
+        metadata,
+        html: body.html,
+        text: body.text,
+        document: body.document,
+    })
 }
 
 pub(crate) fn recover_document(html: &str, base: &Url, title: &str) -> Option<Document> {
@@ -330,6 +371,7 @@ fn noisy(element: ElementRef<'_>) -> bool {
         "banner",
         "newsletter",
         "subscribe",
+        "subscription-widget",
         "signup",
         "share",
         "social",
@@ -878,6 +920,57 @@ mod tests {
 
     const SPARSE: &str = include_str!("../tests/fixtures/sparse-blog.html");
     const COMPETING: &str = include_str!("../tests/fixtures/competing-metadata.html");
+
+    #[test]
+    fn substack_uses_post_body_and_rejects_chrome_only_pages() {
+        let body = r#"<article class="newsletter-post"><div class="body markup"><p>A short <strong>post</strong>.</p>
+            <div class="subscription-widget"><p>Sign up for more.</p></div></div></article>"#;
+        let chrome = "<article><p>Discussion about this post and other news.</p></article>";
+        let marker = r#"<meta property="og:image" content="https://substackcdn.com/example.jpg">"#;
+        let hosted = Url::parse("https://writer.substack.com/p/post").unwrap();
+        let custom = Url::parse("https://writer.test/p/post").unwrap();
+        for (url, prefix) in [(&hosted, ""), (&custom, marker)] {
+            let result = article(&format!("{prefix}{body}{chrome}"), url).unwrap();
+            assert_eq!(result.text, "A short post.");
+            assert!(result.html.contains("<strong>post</strong>"));
+            assert!(article(&format!("{prefix}{chrome}"), url).is_err());
+        }
+        assert!(article(chrome, &custom).is_ok());
+    }
+
+    #[test]
+    fn x_uses_matching_embedded_article_and_rejects_shells() {
+        let url = Url::parse("https://x.com/writer/article/123").unwrap();
+        let payload = serde_json::json!({"data": {"tweet_result_by_rest_id": {
+            "rest_id": "123", "result": {"article": {"article_results": {"result": {
+                "__typename": "ArticleEntity",
+                "content_state": {"blocks": [
+                    {"type":"header-two","text":"Heading"},
+                    {"type":"unstyled","text":"😀 bold <safe>", "inline_style_ranges":[{"offset":3,"length":4,"style":"Bold"}]},
+                    {"type":"ordered-list-item","text":"First"},
+                    {"type":"ordered-list-item","text":"Second"}
+                ]}
+            }}}}
+        }}});
+        let literal = serde_json::to_string(&payload.to_string()).unwrap();
+        let html = format!(
+            r#"<meta property="og:title" content="Example"><script>kind:"Result.Ok",value:{literal}</script>"#
+        );
+        let extracted = article(&html, &url).unwrap();
+        assert!(extracted
+            .html
+            .contains("😀 <strong>bold</strong> &lt;safe&gt;"));
+        assert!(extracted
+            .html
+            .contains("<ol><li>First</li><li>Second</li></ol>"));
+        assert!(extracted.document.is_some());
+        let other = Url::parse("https://x.com/writer/article/456").unwrap();
+        assert_eq!(
+            article(&html, &other).err().as_deref(),
+            Some("X did not provide readable content for this article")
+        );
+        assert!(article("<main>Sign in</main>", &url).is_err());
+    }
 
     #[test]
     fn reads_visible_metadata_from_a_short_article() {
