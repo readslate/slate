@@ -139,7 +139,7 @@ function ArticleHeader({ article }: { article: ArticleDTO }) {
   const original = article.canonicalUrl || article.url;
 
   return (
-    <header className="border-b border-border pb-8">
+    <header className="pb-9">
       <h1 className="text-[1.8em] font-semibold leading-tight tracking-tight">
         {article.title || "Untitled"}
       </h1>

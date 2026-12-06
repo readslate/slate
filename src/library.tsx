@@ -325,7 +325,7 @@ export default function Workspace() {
         aria-label={searchOpen ? "Search" : collection}
       >
         {searchOpen ? (
-          <div className="border-b border-border p-2">
+          <div className="p-2">
             <input ref={searchInput} aria-label="Search saved articles" type="search" placeholder="Search articles…"
               className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm focus:border-accent"
               value={search.query} onChange={event => search.setQuery(event.target.value)}
@@ -351,7 +351,7 @@ export default function Workspace() {
                     <button className="toolbar-button" onClick={() => search.refresh()}>Retry</button>
                   </div>
                 ) : search.items.length ? (
-                  <ul className="divide-y divide-border" aria-label="Search results" aria-busy={search.loading}>
+                  <ul className="library-items" aria-label="Search results" aria-busy={search.loading}>
                     {search.items.map(item => (
                       <LibraryItem key={item.id} item={item} actions={articleActions(item.archived)} showArchive />
                     ))}
@@ -375,7 +375,7 @@ export default function Workspace() {
                 </button>
               </div>
             ) : articles.length > 0 ? (
-              <ul className="divide-y divide-border">
+              <ul className="library-items">
                 {articles.map((item) => (
                   <LibraryItem key={item.id} item={item} actions={actions} />
                 ))}

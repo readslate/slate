@@ -207,6 +207,16 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   selection.selectAllChildren(prose);
   const selectionColor = getComputedStyle(prose, '::selection').backgroundColor;
   const dark = document.documentElement.classList.contains('dark');
+  const background = element => getComputedStyle(element).backgroundColor;
+  check(background(rail) === background(pane) && background(pane) !== background(reader),
+        'Rail and library share a surface distinct from the reader');
+  check(background(libraryLink) === background(link(20)) && background(link(20)) !== background(pane),
+        'Current collection and article use the same distinct selection fill');
+  check(parseFloat(getComputedStyle(link(20).closest('ul')).rowGap) > 0 &&
+        getComputedStyle(link(20).closest('li')).borderBottomWidth === '0px',
+        'Library rows use spacing between entries');
+  check(getComputedStyle(find('.reader-toolbar')).borderBottomWidth === '0px' &&
+        getComputedStyle(articleHeader).borderBottomWidth === '0px', 'Reader chrome omits divider lines');
   check(selection.toString().trim() === paragraph.trim(), 'Article paragraph is selected');
   check(selectionColor === (dark ? 'rgb(52, 94, 148)' : 'rgb(181, 214, 255)'),
         'Article selection uses its theme blue');
@@ -281,8 +291,6 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   const scroll = find('.reader-scroll');
   check(libraryLink.getAttribute('aria-current') === 'location' && link(20).getAttribute('aria-current') === 'page',
         'Library and selected article are both current');
-  check(getComputedStyle(libraryLink).backgroundColor !== getComputedStyle(rail).backgroundColor,
-        'Current library icon stands out from the rail');
   check(find('.reader-pane') === reader && find('.library-pane') === pane, 'Stable workspace panes');
   check(visible(pane) === wide, 'Responsive list visibility');
   check(!wide || (pane.offsetWidth === homeWidth && reader.getBoundingClientRect().left === readerLeft), 'Opening preserves pane widths');
