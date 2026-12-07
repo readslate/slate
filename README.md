@@ -1,10 +1,15 @@
-# Slate
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/slate-logo-dark.svg">
+    <img src="docs/assets/slate-logo.svg" alt="Slate logo" width="240">
+  </picture>
+</p>
 
-A local-first, distraction-free read-it-later app for developers.
+A local-first, distraction-free read-it-later app.
 
 Slate is designed around a simple idea: save technical articles from the web and read them later in a clean, consistent reading environment without the clutter of the original website.
 
-> Early development — things are still rough and the extraction pipeline is actively being improved.
+> Early development, things are still rough and the extraction pipeline is actively being improved.
 
 ## Why Slate?
 

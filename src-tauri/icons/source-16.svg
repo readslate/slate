@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img">
+  <title>Slate small app icon</title>
+  <rect x="1" y="1" width="14" height="14" rx="3" fill="#25272c"/>
+  <path fill="#fcfcfb" fill-rule="evenodd" d="M5 3H9L12 6V12Q12 13 11 13H5Q4 13 4 12V4Q4 3 5 3ZM6 7V9H9L11 7Z"/>
+</svg>
