@@ -359,6 +359,41 @@
   color: var(--muted);
   cursor: pointer;
 }
+.reader-navigation {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.reader-toolbar[data-autohide="true"] {
+  margin-bottom: -48px;
+  z-index: 1;
+  clip-path: inset(0 0 40px);
+}
+.reader-pane:has(.reader-toolbar[data-autohide="true"]) .reader-scroll {
+  padding-top: 48px;
+}
+.reader-toolbar[data-autohide="true"]:is(:hover, :focus-within) {
+  background: var(--background);
+  clip-path: none;
+}
+.reader-toolbar[data-autohide="true"] .reader-navigation {
+  opacity: 0;
+  pointer-events: none;
+}
+.reader-toolbar[data-autohide="true"]:is(:hover, :focus-within) .reader-navigation {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .reader-toolbar[data-autohide="true"] {
+    background: var(--background);
+    clip-path: none;
+  }
+  .reader-toolbar[data-autohide="true"] .reader-navigation {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
 .rail-button {
   justify-content: flex-start;
   height: 36px;

@@ -7,6 +7,7 @@ import { AddArticleDialog } from "@/components/add-article-dialog";
 import { Icon, Sidebar } from "@/components/sidebar";
 import { appApi, errorMessage, type ArticleListItem } from "@/lib/api";
 import { useArticleSearch } from "@/lib/use-article-search";
+import { setWindowFocusMode } from "@/lib/focus-window";
 import { Outlet, useMatch, useNavigate } from "react-router-dom";
 
 export default function Workspace() {
@@ -61,6 +62,17 @@ export default function Workspace() {
   const restoreRow = useRef<string | undefined>(undefined);
   const currentView = useRef({ articleId, archived, home, articles });
   const focused = Boolean(articleId && focus);
+
+  useEffect(() => {
+    if (!focused) return;
+    setWindowFocusMode(true);
+    return () => setWindowFocusMode(false);
+  }, [focused]);
+
+  function toggleFocus() {
+    setFocus(current => !current);
+    if (!focused) reader.current?.querySelector<HTMLElement>(".reader-scroll")?.focus({ preventScroll: true });
+  }
 
   function openSearch() {
     focusSearch.current = true;
@@ -227,8 +239,7 @@ export default function Workspace() {
       if (key === "F11" && focusButton.current?.getClientRects().length) {
         event.preventDefault();
         if (!event.repeat) {
-          setFocus(current => !current);
-          if (!inReader || active.closest(".reader-tools")) focusButton.current.focus({ preventScroll: true });
+          toggleFocus();
         }
         return;
       }
@@ -386,7 +397,7 @@ export default function Workspace() {
             </button>
             <button ref={focusButton} className="toolbar-button focus-toggle" aria-pressed={focused}
               title={focused ? "Exit focus (F11)" : "Focus (F11)"} aria-keyshortcuts="F11"
-              onClick={() => setFocus(current => !current)}>
+              onClick={toggleFocus}>
               <Icon name={focused ? "restore" : "focus"} /> {focused ? "Exit focus" : "Focus"}
             </button>
           </> }} />

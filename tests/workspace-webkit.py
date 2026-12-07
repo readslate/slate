@@ -53,7 +53,14 @@ let failSearch = true;
 let resolveSlowSearch;
 let listState = 'error';
 const savedProgress = new Map();
-window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
+let decorated = true;
+window.isTauri = true;
+window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke: async (cmd, args) => {
+  if (cmd === 'plugin:window|is_decorated') return decorated;
+  if (cmd === 'plugin:window|set_decorations') {
+    decorated = args.value;
+    return;
+  }
   if (cmd === 'search_articles') {
     if (args.query === 'slow') return new Promise(resolve => { resolveSlowSearch = resolve; });
     if (args.query === 'retry' && failSearch) { failSearch = false; throw 'Search failed'; }
@@ -330,12 +337,16 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
     highlights.focus();
     press('F11');
     await wait(() => !button('Highlights'));
-    check(document.activeElement === focus, 'Focus mode moves focus out of hidden tools');
+    await wait(() => !decorated);
+    check(document.activeElement === scroll, 'Focus mode moves focus into the reading viewport');
+    const navigation = focus.closest('.reader-navigation');
+    check(getComputedStyle(navigation).opacity === '0', 'Focus mode hides the reader controls');
     check(focus.title === 'Exit focus (F11)', 'Focus tooltip shows F11');
     check(toolbarGap() >= 0 && toolbarGap() <= 8, 'Exit focus sits beside Close');
     check(Math.abs(find('article pre').getBoundingClientRect().top - top) < 2, 'Passage retained');
     check(!visible(rail) && !button('Show library'), 'Focus hides library controls');
     focus.focus();
+    check(getComputedStyle(navigation).opacity === '1', 'Keyboard focus reveals the reader controls');
     const focusTheme = darkTheme();
     themeShortcut();
     await wait(() => darkTheme() !== focusTheme);
@@ -348,6 +359,7 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
     check(!visible(pane) && location.pathname === '/read/20', 'Add article preserves reader focus mode');
     window.webkit.messageHandlers.key.postMessage('F11');
     await wait(() => button('Highlights'));
+    await wait(() => decorated);
     check(Math.abs(find('article pre').getBoundingClientRect().top - top) < 2, 'Exit focus retains passage');
     close().click();
     await wait(() => visible(pane));
@@ -372,6 +384,7 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   close().focus();
   window.webkit.messageHandlers.key.postMessage('Return');
   await wait(() => location.pathname === '/' && document.activeElement === link(selected));
+  await wait(() => decorated);
   check(visible(rail) && visible(pane) && !find('.reader-pane'), 'Close returns to the standalone library');
   check(pane.offsetWidth === homeWidth, 'Close restores collection geometry');
   const bounds = link(selected).getBoundingClientRect();

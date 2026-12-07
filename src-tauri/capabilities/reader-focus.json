@@ -1,0 +1,6 @@
+{
+  "identifier": "reader-focus",
+  "description": "Allows Slate to hide and restore its title bar in reader Focus mode.",
+  "windows": ["main"],
+  "permissions": ["core:window:allow-is-decorated", "core:window:allow-set-decorations"]
+}

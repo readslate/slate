@@ -95,8 +95,8 @@ function ReaderPage({ articleId }: { articleId: string }) {
 
   return (
     <div className="contents" style={style}>
-      <header className="reader-toolbar">
-        {controls}
+      <header className="reader-toolbar" data-autohide={focused}>
+        <div className="reader-navigation">{controls}</div>
         {article && !focused && (
           <div className="reader-tools ml-auto flex items-center gap-1">
             {article.document && (
