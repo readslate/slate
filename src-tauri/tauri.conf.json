@@ -11,6 +11,7 @@
   "app": {
     "windows": [{ "title": "Slate", "create": false, "width": 1100, "height": 760 }],
     "security": {
+      "capabilities": ["fullscreen"],
       "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' http: https:; font-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-src 'none'; base-uri 'none'"
     }
   },

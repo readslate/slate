@@ -7,7 +7,7 @@ import { AddArticleDialog } from "@/components/add-article-dialog";
 import { Icon, Sidebar } from "@/components/sidebar";
 import { appApi, errorMessage, type ArticleListItem } from "@/lib/api";
 import { useArticleSearch } from "@/lib/use-article-search";
-import { setWindowFocusMode } from "@/lib/focus-window";
+import { changeFullscreen, setFocusDecorations } from "@/lib/fullscreen";
 import { Outlet, useMatch, useNavigate } from "react-router-dom";
 
 export default function Workspace() {
@@ -56,7 +56,6 @@ export default function Workspace() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [shortcutError, setShortcutError] = useState("");
   const navigate = useNavigate();
-  const focusButton = useRef<HTMLButtonElement>(null);
   const themeButton = useRef<HTMLButtonElement>(null);
   const lastArticle = useRef<string | undefined>(undefined);
   const restoreRow = useRef<string | undefined>(undefined);
@@ -65,13 +64,18 @@ export default function Workspace() {
 
   useEffect(() => {
     if (!focused) return;
-    setWindowFocusMode(true);
-    return () => setWindowFocusMode(false);
+    setFocusDecorations(true);
+    return () => setFocusDecorations(false);
   }, [focused]);
+
+  const windowShortcutPending = useRef(false);
 
   function toggleFocus() {
     setFocus(current => !current);
-    if (!focused) reader.current?.querySelector<HTMLElement>(".reader-scroll")?.focus({ preventScroll: true });
+    if (!focused) {
+      reader.current?.querySelector<HTMLButtonElement>('[aria-label="Close highlights"]')?.click();
+      reader.current?.querySelector<HTMLElement>(".reader-scroll")?.focus({ preventScroll: true });
+    }
   }
 
   function openSearch() {
@@ -145,16 +149,6 @@ export default function Workspace() {
     }
   }, [articleId, focusAfterAction, home]);
 
-  useEffect(() => {
-    if (!focus) return;
-    const narrow = window.matchMedia("(width < 960px)");
-    const exitOnNarrow = () => {
-      if (narrow.matches) setFocus(false);
-    };
-    narrow.addEventListener("change", exitOnNarrow);
-    return () => narrow.removeEventListener("change", exitOnNarrow);
-  }, [focus]);
-
   async function updateArticle(id: string, operation: () => Promise<void>, deleting = false) {
     if (pending.current) return;
     const origin = currentView.current;
@@ -224,10 +218,38 @@ export default function Workspace() {
       }
       if (event.ctrlKey || event.altKey || event.metaKey) return;
       if (!(active instanceof HTMLElement)) return;
-      if (searchOpen && key === "Escape" && !event.repeat && library.current?.contains(active)) {
+      if (key === "Escape" || key === "F11") {
         event.preventDefault();
-        closeSearch();
-        document.querySelector<HTMLButtonElement>('[aria-label="Search articles"]')?.focus();
+        if (event.repeat) return;
+        if (key === "Escape") {
+          const closeHighlights = reader.current?.querySelector<HTMLButtonElement>('[aria-label="Close highlights"]');
+          const selection = window.getSelection();
+          if (closeHighlights) {
+            closeHighlights.click();
+            return;
+          }
+          if (selection && !selection.isCollapsed) {
+            selection.removeAllRanges();
+            return;
+          }
+          if (focused) {
+            setFocus(false);
+            return;
+          }
+          if (searchOpen && !articleId && library.current?.contains(active)) {
+            closeSearch();
+            document.querySelector<HTMLButtonElement>('[aria-label="Search articles"]')?.focus();
+            return;
+          }
+        }
+        if (windowShortcutPending.current) return;
+        windowShortcutPending.current = true;
+        void changeFullscreen(key === "F11").then(handled => {
+          if (!handled && key === "Escape" && articleId && currentView.current.articleId === articleId) {
+            navigate(home);
+          }
+        }).catch(error => setShortcutError(errorMessage(error)))
+          .finally(() => { windowShortcutPending.current = false; });
         return;
       }
       if (active.isContentEditable || active.closest("input, textarea, select, [role=textbox]")) return;
@@ -235,24 +257,9 @@ export default function Workspace() {
       const inList = library.current?.contains(active);
       const inReader = reader.current?.contains(active);
       const row = active.closest<HTMLAnchorElement>("[data-article-id]");
-
-      if (key === "F11" && focusButton.current?.getClientRects().length) {
+      if (key === "f" && articleId) {
         event.preventDefault();
-        if (!event.repeat) {
-          toggleFocus();
-        }
-        return;
-      }
-
-      if (key === "Escape" && inReader && articleId) {
-        const closeHighlights = reader.current?.querySelector<HTMLButtonElement>('[aria-label="Close highlights"]');
-        if (closeHighlights) {
-          event.preventDefault();
-          closeHighlights.click();
-        } else if (!event.repeat && window.getSelection()?.isCollapsed !== false) {
-          event.preventDefault();
-          navigate(home);
-        }
+        if (!event.repeat) toggleFocus();
         return;
       }
       if (window.getSelection()?.isCollapsed === false) return;
@@ -392,11 +399,11 @@ export default function Workspace() {
         <main ref={reader} className="reader-pane" aria-label="Reader">
           <Outlet context={{ actions, focused, controls: <>
             <button className="toolbar-button size-9" aria-label="Close article"
-              title="Close article (Esc)" aria-keyshortcuts="Escape" onClick={() => navigate(home)}>
+              title="Close article" onClick={() => navigate(home)}>
               <Icon name="close" />
             </button>
-            <button ref={focusButton} className="toolbar-button focus-toggle" aria-pressed={focused}
-              title={focused ? "Exit focus (F11)" : "Focus (F11)"} aria-keyshortcuts="F11"
+            <button className="toolbar-button focus-toggle" aria-pressed={focused}
+              title={focused ? "Exit focus (F)" : "Focus (F)"} aria-keyshortcuts="F"
               onClick={toggleFocus}>
               <Icon name={focused ? "restore" : "focus"} /> {focused ? "Exit focus" : "Focus"}
             </button>

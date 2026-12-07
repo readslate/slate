@@ -587,9 +587,6 @@
   background: #675018;
 }
 @media (width < 960px) {
-  .focus-toggle {
-    display: none;
-  }
   .highlight-panel {
     position: absolute;
     inset: 0 0 0 auto;

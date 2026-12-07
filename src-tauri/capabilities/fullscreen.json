@@ -1,0 +1,11 @@
+{
+  "identifier": "fullscreen",
+  "description": "Allows Slate to toggle fullscreen and window decorations.",
+  "windows": ["main"],
+  "permissions": [
+    "core:window:allow-is-fullscreen",
+    "core:window:allow-set-fullscreen",
+    "core:window:allow-is-decorated",
+    "core:window:allow-set-decorations"
+  ]
+}

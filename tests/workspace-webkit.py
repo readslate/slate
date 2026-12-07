@@ -53,12 +53,18 @@ let failSearch = true;
 let resolveSlowSearch;
 let listState = 'error';
 const savedProgress = new Map();
+let fullscreen = false;
 let decorated = true;
 window.isTauri = true;
 window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke: async (cmd, args) => {
   if (cmd === 'plugin:window|is_decorated') return decorated;
   if (cmd === 'plugin:window|set_decorations') {
     decorated = args.value;
+    return;
+  }
+  if (cmd === 'plugin:window|is_fullscreen') return fullscreen;
+  if (cmd === 'plugin:window|set_fullscreen') {
+    fullscreen = args.value;
     return;
   }
   if (cmd === 'search_articles') {
@@ -335,13 +341,14 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
     check(toolbarGap() >= 0 && toolbarGap() <= 8, 'Focus sits beside Close');
     const highlights = button('Highlights');
     highlights.focus();
-    press('F11');
+    press('f');
     await wait(() => !button('Highlights'));
     await wait(() => !decorated);
+    check(!fullscreen, 'Focus mode keeps the app windowed');
     check(document.activeElement === scroll, 'Focus mode moves focus into the reading viewport');
     const navigation = focus.closest('.reader-navigation');
     check(getComputedStyle(navigation).opacity === '0', 'Focus mode hides the reader controls');
-    check(focus.title === 'Exit focus (F11)', 'Focus tooltip shows F11');
+    check(focus.title === 'Exit focus (F)', 'Focus tooltip shows f');
     check(toolbarGap() >= 0 && toolbarGap() <= 8, 'Exit focus sits beside Close');
     check(Math.abs(find('article pre').getBoundingClientRect().top - top) < 2, 'Passage retained');
     check(!visible(rail) && !button('Show library'), 'Focus hides library controls');
@@ -357,9 +364,19 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
     window.webkit.messageHandlers.key.postMessage('Escape');
     await wait(() => !urlField() && document.activeElement === focus);
     check(!visible(pane) && location.pathname === '/read/20', 'Add article preserves reader focus mode');
-    window.webkit.messageHandlers.key.postMessage('F11');
+    press('F11');
+    await wait(() => fullscreen);
+    getSelection().selectAllChildren(find('.reader-content p'));
+    press('Escape');
+    check(getSelection().isCollapsed && fullscreen && !button('Highlights'),
+          'Escape clears selection before exiting either mode');
+    press('Escape');
     await wait(() => button('Highlights'));
-    await wait(() => decorated);
+    check(fullscreen && location.pathname === '/read/20', 'Escape exits Focus and preserves fullscreen');
+    press('Escape');
+    await wait(() => !fullscreen);
+    check(decorated, 'The title bar returns after exiting Focus and fullscreen');
+    check(location.pathname === '/read/20', 'Escape exits fullscreen and keeps the article open');
     check(Math.abs(find('article pre').getBoundingClientRect().top - top) < 2, 'Exit focus retains passage');
     close().click();
     await wait(() => visible(pane));
@@ -411,7 +428,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   await wait(() => readerActions());
   check(!button('Highlights') && visible(readerActions()), 'Legacy reader has article actions');
   await openMenu(readerActions());
-  check(close().title === 'Close article (Esc)', 'Close tooltip shows Escape');
+  check(close().title === 'Close article', 'Close tooltip describes the button action');
   check([...menu().querySelectorAll('kbd')].map(key => key.textContent).join(' ') === 'e #',
         'Article menu shows archive and delete keys');
   window.webkit.messageHandlers.key.postMessage('Down');
