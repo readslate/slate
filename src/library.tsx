@@ -263,7 +263,7 @@ export default function Workspace() {
         if (!event.repeat) toggleFocus();
         return;
       }
-      if ((key === "[" || key === "]") && !event.shiftKey && !focused) {
+      if ((key === "[" || key === "]") && !event.shiftKey) {
         const sidebar = key === "[" ? "contents" : "highlights";
         const toggle = reader.current?.querySelector<HTMLButtonElement>(`[data-sidebar-toggle="${sidebar}"]`);
         if (toggle && !reader.current?.querySelector(".highlight-trash")) {

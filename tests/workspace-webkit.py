@@ -349,7 +349,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
     const highlights = button('Highlights');
     highlights.focus();
     press('f');
-    await wait(() => !button('Highlights'));
+    await wait(() => !find('button[aria-label="Appearance"]'));
     await wait(() => !decorated);
     check(!fullscreen, 'Focus mode keeps the app windowed');
     check(document.activeElement === scroll, 'Focus mode moves focus into the reading viewport');
@@ -375,10 +375,10 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
     await wait(() => fullscreen);
     getSelection().selectAllChildren(find('.reader-content p'));
     press('Escape');
-    check(getSelection().isCollapsed && fullscreen && !button('Highlights'),
+    check(getSelection().isCollapsed && fullscreen && focus.getAttribute('aria-pressed') === 'true',
           'Escape clears selection before exiting either mode');
     press('Escape');
-    await wait(() => button('Highlights'));
+    await wait(() => find('button[aria-label="Appearance"]'));
     check(fullscreen && location.pathname === '/read/20', 'Escape exits Focus and preserves fullscreen');
     press('Escape');
     await wait(() => !fullscreen);
@@ -742,10 +742,38 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   press('[');
   await wait(() => find('.contents-panel'));
   press('f');
-  await wait(() => !find('.contents-panel') && !button('Contents'));
-  check(press('[') && press(']'), 'Focus mode keeps both sidebars closed');
+  await wait(() => !find('.contents-panel') && find('.focus-toggle').getAttribute('aria-pressed') === 'true');
+  const contentsTool = button('Contents');
+  check(getComputedStyle(contentsTool.closest('.reader-tools')).opacity === '0', 'Focus hides sidebar toolbar controls');
+  contentsTool.focus();
+  check(getComputedStyle(contentsTool.closest('.reader-tools')).opacity === '1', 'Focusing a sidebar control reveals it');
+  contentsTool.click();
+  await wait(() => find('.contents-panel')?.contains(document.activeElement));
+  press('[');
+  await wait(() => !find('.contents-panel') && document.activeElement === find('.reader-scroll'));
+  check(getComputedStyle(contentsTool.closest('.reader-tools')).opacity === '0', 'Returning to the reader hides the toolbar');
+  press('F11');
+  await wait(() => fullscreen);
+  press('[');
+  await wait(() => find('.contents-panel')?.contains(document.activeElement));
+  press(']');
+  await wait(() => find('.highlight-panel')?.contains(document.activeElement));
   press('Escape');
-  await wait(() => button('Contents'));
+  await wait(() => !find('.highlight-panel') && document.activeElement === find('.reader-scroll'));
+  if (both) {
+    press('Escape');
+    await wait(() => !find('.contents-panel') && document.activeElement === find('.reader-scroll'));
+  }
+  check(fullscreen && find('.focus-toggle').getAttribute('aria-pressed') === 'true',
+        'Escape dismisses sidebars before leaving Focus or fullscreen');
+  press('Escape');
+  await wait(() => find('.focus-toggle').getAttribute('aria-pressed') === 'false');
+  press(']');
+  await wait(() => find('.highlight-panel')?.contains(document.activeElement));
+  press(']');
+  await wait(() => !find('.highlight-panel') && document.activeElement === find('.reader-scroll'));
+  press('Escape');
+  await wait(() => !fullscreen);
   press('Escape');
   await wait(() => !back() && document.activeElement === link(19));
   history.pushState(null, '', '/library');

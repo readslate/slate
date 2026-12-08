@@ -376,11 +376,11 @@
   background: var(--background);
   clip-path: none;
 }
-.reader-toolbar[data-autohide="true"] .reader-navigation {
+.reader-toolbar[data-autohide="true"] :is(.reader-navigation, .reader-tools) {
   opacity: 0;
   pointer-events: none;
 }
-.reader-toolbar[data-autohide="true"]:is(:hover, :focus-within) .reader-navigation {
+.reader-toolbar[data-autohide="true"]:is(:hover, :focus-within) :is(.reader-navigation, .reader-tools) {
   opacity: 1;
   pointer-events: auto;
 }
@@ -389,7 +389,7 @@
     background: var(--background);
     clip-path: none;
   }
-  .reader-toolbar[data-autohide="true"] .reader-navigation {
+  .reader-toolbar[data-autohide="true"] :is(.reader-navigation, .reader-tools) {
     opacity: 1;
     pointer-events: auto;
   }

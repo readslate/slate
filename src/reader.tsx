@@ -36,8 +36,7 @@ function ReaderPage({ articleId }: { articleId: string }) {
   const [sidebars, setSidebars] = useState<Sidebar[]>([]);
   const scroll = useRef<HTMLDivElement>(null);
   const focusViewport = useRef(true);
-  const highlightsToggle = useRef<HTMLButtonElement>(null);
-  const contentsToggle = useRef<HTMLButtonElement>(null);
+  const wasFocused = useRef(false);
   const contentsClose = useRef<HTMLButtonElement>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -101,7 +100,9 @@ function ReaderPage({ articleId }: { articleId: string }) {
   }, [sidebars, beforeReflow]);
 
   useLayoutEffect(() => {
-    if (focused && sidebars.length) {
+    const enteringFocus = focused && !wasFocused.current;
+    wasFocused.current = focused;
+    if (enteringFocus && sidebars.length) {
       beforeReflow.current();
       setSidebars([]);
     }
@@ -115,7 +116,7 @@ function ReaderPage({ articleId }: { articleId: string }) {
     if (window.matchMedia("(width >= 960px)").matches) beforeReflow.current();
     setSidebars(sidebars.filter(open => open !== sidebar));
     if (restoreFocus) {
-      (sidebar === "contents" ? contentsToggle : highlightsToggle).current?.focus({ preventScroll: true });
+      scroll.current?.focus({ preventScroll: true });
     }
   }
 
@@ -164,18 +165,20 @@ function ReaderPage({ articleId }: { articleId: string }) {
     <div className="contents" style={style}>
       <header className="reader-toolbar" data-autohide={focused}>
         <div className="reader-navigation">{controls}</div>
-        {article && !focused && (
+        {article && (
           <div className="reader-tools ml-auto flex items-center gap-1">
             {headings.length > 0 && (
-              <button ref={contentsToggle} className="toolbar-button" aria-expanded={contentsOpen}
+              <button className="toolbar-button" aria-expanded={contentsOpen}
                 data-sidebar-toggle="contents" aria-keyshortcuts="[" onClick={() => toggleSidebar("contents")}>Contents</button>
             )}
             {article.document && (
-              <button ref={highlightsToggle} className="toolbar-button" aria-expanded={highlightsOpen}
+              <button className="toolbar-button" aria-expanded={highlightsOpen}
                 data-sidebar-toggle="highlights" aria-keyshortcuts="]" onClick={() => toggleSidebar("highlights")}>Highlights</button>
             )}
-            <Appearance value={type} change={changeTypography} />
-            <ArticleActions article={{ id: article.id, title: article.title || "Untitled" }} {...actions} />
+            {!focused && <>
+              <Appearance value={type} change={changeTypography} />
+              <ArticleActions article={{ id: article.id, title: article.title || "Untitled" }} {...actions} />
+            </>}
           </div>
         )}
       </header>
