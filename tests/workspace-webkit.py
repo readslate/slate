@@ -143,7 +143,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   const link = id => find('[data-article-id="' + id + '"]');
   const visible = element => !!element.getClientRects().length;
   const button = text => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === text);
-  const close = () => find('button[aria-label="Close article"]');
+  const back = () => find('.reader-toolbar button[aria-label^="Back to "]');
   const press = (key, options = {}) => (document.activeElement || document.body)
     .dispatchEvent(new KeyboardEvent('keydown', {key, bubbles:true, cancelable:true, ...options}));
   const addShortcut = (options = {}) => press('k', {ctrlKey:true, ...options});
@@ -163,8 +163,8 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   await wait(() => button('Retry'));
   if (location.pathname !== '/') {
     await wait(() => find('article pre'));
-    close().click();
-    await wait(() => location.pathname === '/' && !close());
+    back().click();
+    await wait(() => location.pathname === '/' && !back());
   }
   const pane = find('.library-pane');
   const rail = find('.app-rail');
@@ -262,8 +262,8 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   window.webkit.messageHandlers.key.postMessage('Return');
   await wait(() => find('article a mark') && !button('Highlight'));
   check(find('article a mark').textContent === 'repeat', 'Marked link keeps its text');
-  close().click();
-  await wait(() => !close());
+  back().click();
+  await wait(() => !back());
   link(20).click();
   await wait(() => find('article a mark'));
   const mark = find('article mark');
@@ -340,12 +340,12 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
     check(atPassage(), 'Closing the Highlights sidebar keeps the same passage in view');
   }
   scroll.scrollTop = scroll.scrollHeight;
-  check(scroll.scrollTop > 0 && close().getBoundingClientRect().top >= 0, 'Navigation at article end');
+  check(scroll.scrollTop > 0 && back().getBoundingClientRect().top >= 0, 'Navigation at article end');
   if (wide) {
     const top = find('article pre').getBoundingClientRect().top;
     const focus = find('.focus-toggle');
-    const toolbarGap = () => focus.getBoundingClientRect().left - close().getBoundingClientRect().right;
-    check(toolbarGap() >= 0 && toolbarGap() <= 8, 'Focus sits beside Close');
+    const toolbarGap = () => focus.getBoundingClientRect().left - back().getBoundingClientRect().right;
+    check(toolbarGap() >= 0 && toolbarGap() <= 8, 'Focus sits beside Back');
     const highlights = button('Highlights');
     highlights.focus();
     press('f');
@@ -356,7 +356,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
     const navigation = focus.closest('.reader-navigation');
     check(getComputedStyle(navigation).opacity === '0', 'Focus mode hides the reader controls');
     check(focus.title === 'Exit focus (F)', 'Focus tooltip shows f');
-    check(toolbarGap() >= 0 && toolbarGap() <= 8, 'Exit focus sits beside Close');
+    check(toolbarGap() >= 0 && toolbarGap() <= 8, 'Exit focus sits beside Back');
     check(Math.abs(find('article pre').getBoundingClientRect().top - top) < 2, 'Passage retained');
     check(!visible(rail) && !button('Show library'), 'Focus hides library controls');
     focus.focus();
@@ -385,7 +385,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
     check(decorated, 'The title bar returns after exiting Focus and fullscreen');
     check(location.pathname === '/read/20', 'Escape exits fullscreen and keeps the article open');
     check(Math.abs(find('article pre').getBoundingClientRect().top - top) < 2, 'Exit focus retains passage');
-    close().click();
+    back().click();
     await wait(() => visible(pane));
     link(21).click();
     await wait(() => find('article')?.textContent.includes('Legacy text'));
@@ -405,12 +405,12 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
     check(link(21).getAttribute('aria-current') === 'page', 'Selected row');
   }
   const selected = wide ? 21 : 20;
-  close().focus();
+  back().focus();
   window.webkit.messageHandlers.key.postMessage('Return');
   await wait(() => location.pathname === '/' && document.activeElement === link(selected));
   await wait(() => decorated);
-  check(visible(rail) && visible(pane) && !find('.reader-pane'), 'Close returns to the standalone library');
-  check(pane.offsetWidth === homeWidth, 'Close restores collection geometry');
+  check(visible(rail) && visible(pane) && !find('.reader-pane'), 'Back returns to the standalone library');
+  check(pane.offsetWidth === homeWidth, 'Back restores collection geometry');
   const bounds = link(selected).getBoundingClientRect();
   check(bounds.top >= -1 && bounds.bottom <= innerHeight + 1, `Selected row visible in overview (${bounds.top}, ${bounds.bottom} of ${innerHeight}, list ${find('.library-scroll').scrollTop})`);
   history.back();
@@ -419,8 +419,8 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   await wait(() => location.pathname === '/' && !find('article'));
   link(24).click();
   await wait(() => find('.reader-page')?.textContent.includes('Article not found'));
-  close().click();
-  await wait(() => location.pathname === '/' && !close());
+  back().click();
+  await wait(() => location.pathname === '/' && !back());
 
   const readerActions = () => find('.reader-toolbar button[aria-haspopup="menu"]');
   const rowActions = id => link(id)?.parentElement.querySelector('button[aria-haspopup="menu"]');
@@ -435,7 +435,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   await wait(() => readerActions());
   check(!button('Highlights') && visible(readerActions()), 'Legacy reader has article actions');
   await openMenu(readerActions());
-  check(close().title === 'Close article', 'Close tooltip describes the button action');
+  check(back().title === 'Back to Library', 'Back tooltip names the destination');
   check([...menu().querySelectorAll('kbd')].map(key => key.textContent).join(' ') === 'e #',
         'Article menu shows archive and delete keys');
   window.webkit.messageHandlers.key.postMessage('Down');
@@ -467,7 +467,8 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   history.pushState(null, '', '/read/22');
   window.dispatchEvent(new PopStateEvent('popstate'));
   await wait(() => location.pathname === '/archive/read/22' && readerActions());
-  close().click();
+  check(back().title === 'Back to Archive', 'Archived reader Back names Archive');
+  back().click();
   await wait(() => location.pathname === '/archive' && document.activeElement === link(22));
   libraryLink.click();
   await wait(() => link(21));
@@ -674,22 +675,22 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
     reading.scrollTop += 1;
     await wait(() => progress() > previousProgress);
     check(progress() - previousProgress < 1, 'Progress updates between whole percentages');
-    close().click();
-    await wait(() => !close() && savedProgress.has(id));
+    back().click();
+    await wait(() => !back() && savedProgress.has(id));
     if (id === '6') check(savedProgress.get(id).blockId !== null, 'Structured progress has a block anchor');
     else check(savedProgress.get(id).blockId === null, 'Legacy progress uses the scroll fraction');
     link(id).click();
     await wait(() => Math.abs(find('.reader-scroll')?.scrollTop - (position + 1)) < 3);
     find('.reader-scroll').scrollTop = find('.reader-scroll').scrollHeight;
     await wait(() => progress() === 100);
-    close().click();
-    await wait(() => !close());
+    back().click();
+    await wait(() => !back());
   }
   link('8').click();
   await wait(() => progress() === 100);
   check(press('[') && !button('Contents'), 'Legacy HTML has no Contents action');
-  close().click();
-  await wait(() => !close());
+  back().click();
+  await wait(() => !back());
   link(20).click();
   await wait(() => find('.reader-content p'));
   await document.fonts.ready;
@@ -702,7 +703,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   check(document.activeElement === viewport && !hasOutline(viewport),
         'Arrow keys scroll the focused reader without outlining its viewport');
   window.webkit.messageHandlers.key.postMessage('Escape');
-  await wait(() => !close() && document.activeElement === link(20));
+  await wait(() => !back() && document.activeElement === link(20));
   link(19).click();
   await wait(() => button('Contents'));
   check(!find('.contents-panel'), 'Contents starts closed');
@@ -746,7 +747,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   press('Escape');
   await wait(() => button('Contents'));
   press('Escape');
-  await wait(() => !close() && document.activeElement === link(19));
+  await wait(() => !back() && document.activeElement === link(19));
   history.pushState(null, '', '/library');
   window.dispatchEvent(new PopStateEvent('popstate'));
   await wait(() => visible(pane) && !find('.reader-pane'));

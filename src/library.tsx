@@ -408,9 +408,9 @@ export default function Workspace() {
       {articleId && (
         <main ref={reader} className="reader-pane" aria-label="Reader">
           <Outlet context={{ actions, focused, controls: <>
-            <button className="toolbar-button size-9" aria-label="Close article"
-              title="Close article" onClick={() => navigate(home)}>
-              <Icon name="close" />
+            <button className="toolbar-button size-9" aria-label={`Back to ${collection}`}
+              title={`Back to ${collection}`} onClick={() => navigate(home)}>
+              <Icon name="chevronLeft" />
             </button>
             <button className="toolbar-button focus-toggle" aria-pressed={focused}
               title={focused ? "Exit focus (F)" : "Focus (F)"} aria-keyshortcuts="F"
