@@ -6,6 +6,8 @@ const shortcuts = [
   ["Enter", "Open the focused article"],
   ["e", "Archive or move to Library"],
   ["#", "Delete with confirmation"],
+  ["[", "Toggle article contents"],
+  ["]", "Toggle highlights"],
   ["f", "Toggle reader focus mode"],
   ["F11", "Toggle fullscreen"],
   ["Escape", "Dismiss the current layer"],

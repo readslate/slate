@@ -124,7 +124,7 @@ function BlockView({ block }: { block: DocumentBlock }) {
 function Heading({ level, children }: { level?: number; children: ReactNode }) {
   const safeLevel = Math.min(6, Math.max(1, level ?? 2));
   const Tag = `h${safeLevel}` as "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
-  return <Tag>{children}</Tag>;
+  return <Tag tabIndex={-1}>{children}</Tag>;
 }
 
 function ImageView({ block }: { block: DocumentBlock }) {

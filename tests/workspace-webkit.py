@@ -44,6 +44,13 @@ blocks.push({id: 'code', type:'code', text: 'long_expression'.repeat(60)});
 blocks[1].inlines = [{type:'text',text:'😀é',marks:['bold']},{type:'break'},{type:'link',text:'repeat',href:'https://example.test'}];
 const listItem = {...blocks[1], type:'list_item', children:[blocks[2]]};
 blocks.splice(1, 2, {id:'multi-paragraph-list', type:'list', children:[listItem]});
+const headingBlocks = [
+  {id:'start', type:'heading', level:2, text:'Setup'},
+  ...blocks,
+  {id:'nested', type:'quote', children:[
+    {id:'end', type:'heading', level:3, inlines:[{type:'text', text:'Setup', marks:['italic']}]}
+  ]}
+];
 let savedHighlight;
 let failSave = true;
 let failDelete = true;
@@ -118,7 +125,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
     return {...row, description: row.id === '21' ? 'A source subtitle.' : '', publisher: row.id === '21' ? 'Journal' : '',
       publishedAt: row.id === '21' ? '2026-01-01T12:00:00Z' : null,
       readingTimeSeconds: 300, progress: savedProgress.get(row.id) ?? null,
-      document: ['7', '8', '21'].includes(row.id) ? null : {blocks},
+      document: ['7', '8', '21'].includes(row.id) ? null : {blocks: row.id === '19' ? headingBlocks : blocks},
       contentHtml: '<p>Legacy text</p>'.repeat(row.id === '7' ? 100 : 1)};
   }
 }};
@@ -680,12 +687,14 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   }
   link('8').click();
   await wait(() => progress() === 100);
+  check(press('[') && !button('Contents'), 'Legacy HTML has no Contents action');
   close().click();
   await wait(() => !close());
   link(20).click();
   await wait(() => find('.reader-content p'));
   await document.fonts.ready;
   const viewport = find('.reader-scroll');
+  check(press('[') && !button('Contents'), 'Headingless articles leave Contents unavailable');
   check(document.activeElement === viewport, 'Clicking an article focuses the viewport after loading');
   viewport.scrollTop = 0;
   window.webkit.messageHandlers.key.postMessage('Down');
@@ -694,6 +703,50 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
         'Arrow keys scroll the focused reader without outlining its viewport');
   window.webkit.messageHandlers.key.postMessage('Escape');
   await wait(() => !close() && document.activeElement === link(20));
+  link(19).click();
+  await wait(() => button('Contents'));
+  check(!find('.contents-panel'), 'Contents starts closed');
+  press('[');
+  await wait(() => find('.contents-panel'));
+  const entries = find('.contents-panel').querySelectorAll('.contents-link');
+  check(entries.length === 2 && [...entries].every(entry => entry.textContent === 'Setup'),
+        'Contents lists duplicate and nested headings in document order');
+  check(entries[0].parentElement.style.paddingInlineStart !== entries[1].parentElement.style.paddingInlineStart,
+        'Nested heading levels are indented');
+  entries[1].click();
+  await wait(() => document.activeElement.matches('h3') && document.activeElement.querySelector('[data-text-block="end"]'));
+  check(Boolean(find('.contents-panel')) === wide, 'Jump dismisses Contents only in overlay mode');
+  if (!wide) {
+    press('[');
+    await wait(() => find('.contents-panel'));
+  }
+  press(']');
+  await wait(() => find('.highlight-panel'));
+  const both = innerWidth >= 1200;
+  check(Boolean(find('.contents-panel')) === both, 'Only wide windows dock both sidebars');
+  if (both) {
+    find('.contents-link').focus();
+    press('Escape');
+    await wait(() => !find('.contents-panel'));
+    check(find('.highlight-panel'), 'Escape dismisses the sidebar containing focus first');
+    press('[');
+    await wait(() => find('.contents-panel'));
+    find('.reader-scroll').focus();
+    press('Escape');
+    await wait(() => !find('.contents-panel'));
+    check(find('.highlight-panel'), 'Escape dismisses the last opened sidebar from the article');
+  }
+  press(']');
+  await wait(() => !find('.highlight-panel'));
+  press('[');
+  await wait(() => find('.contents-panel'));
+  press('f');
+  await wait(() => !find('.contents-panel') && !button('Contents'));
+  check(press('[') && press(']'), 'Focus mode keeps both sidebars closed');
+  press('Escape');
+  await wait(() => button('Contents'));
+  press('Escape');
+  await wait(() => !close() && document.activeElement === link(19));
   history.pushState(null, '', '/library');
   window.dispatchEvent(new PopStateEvent('popstate'));
   await wait(() => visible(pane) && !find('.reader-pane'));
@@ -758,4 +811,4 @@ if __name__ == "__main__":
     with HTTPServer(("127.0.0.1", 0), Assets) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         url = f"http://127.0.0.1:{server.server_port}/"
-        sys.exit(0 if all(run(url, width) for width in (1100, 960, 959, 390)) else 1)
+        sys.exit(0 if all(run(url, width) for width in (1280, 1100, 960, 959, 390)) else 1)

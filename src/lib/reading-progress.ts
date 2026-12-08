@@ -22,7 +22,7 @@ function save(id: string, position: ReadingProgress) {
 
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
 
-export function useReadingProgress(article: ArticleDTO | null, scrollRef: RefObject<HTMLDivElement | null>, typography: Typography, highlightsOpen: boolean) {
+export function useReadingProgress(article: ArticleDTO | null, scrollRef: RefObject<HTMLDivElement | null>, typography: Typography, sidebarLayout: string) {
   const [percent, setPercent] = useState(0);
 
   const beforeReflow = useRef<() => void>(() => {});
@@ -137,7 +137,7 @@ export function useReadingProgress(article: ArticleDTO | null, scrollRef: RefObj
     const restore = afterReflow.current;
     afterReflow.current = () => {};
     restore();
-  }, [typography, highlightsOpen]);
+  }, [typography, sidebarLayout]);
 
   return { percent, beforeReflow };
 }

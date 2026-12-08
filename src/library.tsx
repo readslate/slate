@@ -73,7 +73,6 @@ export default function Workspace() {
   function toggleFocus() {
     setFocus(current => !current);
     if (!focused) {
-      reader.current?.querySelector<HTMLButtonElement>('[aria-label="Close highlights"]')?.click();
       reader.current?.querySelector<HTMLElement>(".reader-scroll")?.focus({ preventScroll: true });
     }
   }
@@ -222,10 +221,12 @@ export default function Workspace() {
         event.preventDefault();
         if (event.repeat) return;
         if (key === "Escape") {
-          const closeHighlights = reader.current?.querySelector<HTMLButtonElement>('[aria-label="Close highlights"]');
+          const sidebar = active.closest("[data-reader-sidebar]") ??
+            reader.current?.querySelector('[data-reader-sidebar][data-latest="true"]');
+          const closeSidebar = sidebar?.querySelector<HTMLButtonElement>("[data-sidebar-close]");
           const selection = window.getSelection();
-          if (closeHighlights) {
-            closeHighlights.click();
+          if (closeSidebar) {
+            closeSidebar.click();
             return;
           }
           if (selection && !selection.isCollapsed) {
@@ -260,6 +261,15 @@ export default function Workspace() {
       if (key === "f" && articleId) {
         event.preventDefault();
         if (!event.repeat) toggleFocus();
+        return;
+      }
+      if ((key === "[" || key === "]") && !event.shiftKey && !focused) {
+        const sidebar = key === "[" ? "contents" : "highlights";
+        const toggle = reader.current?.querySelector<HTMLButtonElement>(`[data-sidebar-toggle="${sidebar}"]`);
+        if (toggle && !reader.current?.querySelector(".highlight-trash")) {
+          event.preventDefault();
+          if (!event.repeat) toggle.click();
+        }
         return;
       }
       if (window.getSelection()?.isCollapsed === false) return;

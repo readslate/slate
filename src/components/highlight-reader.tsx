@@ -9,6 +9,8 @@ interface Props {
   articleId: string;
   document: ArticleDocument;
   panel: boolean;
+  contents: ReactNode;
+  highlightsLatest: boolean;
   closePanel: () => void;
   header: ReactNode;
   scrollRef: RefObject<HTMLDivElement | null>;
@@ -21,7 +23,7 @@ interface HighlightMenu {
   y: number;
 }
 
-export function HighlightReader({ articleId, document: article, panel, closePanel, header, scrollRef }: Props) {
+export function HighlightReader({ articleId, document: article, panel, contents, highlightsLatest, closePanel, header, scrollRef }: Props) {
   const body = useRef<HTMLDivElement>(null);
   const action = useRef<HTMLButtonElement>(null);
   const trash = useRef<HTMLButtonElement>(null);
@@ -207,6 +209,7 @@ export function HighlightReader({ articleId, document: article, panel, closePane
 
   return (
     <div className="highlight-layout">
+      {contents}
       <div ref={scrollRef} className="reader-scroll" tabIndex={0} role="region" aria-label="Article">
         <article className="reader-page">
           {header}
@@ -234,11 +237,12 @@ export function HighlightReader({ articleId, document: article, panel, closePane
         {actionError && <p className="highlight-feedback" role="alert">{actionError}</p>}
       </div>
       {panel && (
-        <aside className="highlight-panel" aria-label="Article highlights">
+        <aside className="highlight-panel" aria-label="Article highlights"
+          data-reader-sidebar="highlights" data-latest={highlightsLatest}>
           <header className="highlight-heading">
             <h2>Highlights</h2>
             <button ref={panelClose} className="toolbar-button ml-auto" onClick={closePanel}
-              aria-label="Close highlights">×</button>
+              aria-label="Close highlights" data-sidebar-close>×</button>
           </header>
           <div className="overflow-y-auto p-4">
             {listError ? (
