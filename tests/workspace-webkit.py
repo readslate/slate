@@ -58,6 +58,7 @@ let failArchive = true;
 let failArticleDelete = true;
 let failSearch = true;
 let resolveSlowSearch;
+let resolveSidebarHighlights;
 let listState = 'error';
 const savedProgress = new Map();
 let fullscreen = false;
@@ -99,7 +100,10 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
     listState = 'loaded';
     return rows[20];
   }
-  if (cmd === 'list_highlights') return savedHighlight && args.articleId === '20' ? [savedHighlight] : [];
+  if (cmd === 'list_highlights') {
+    if (args.articleId === '19') return new Promise(resolve => { resolveSidebarHighlights = resolve; });
+    return savedHighlight && args.articleId === '20' ? [savedHighlight] : [];
+  }
   if (cmd === 'create_highlight') {
     const {articleId, start, end} = args;
     if (articleId !== '20' || start.blockId !== '1' || start.offset !== 5 || end.blockId !== '2' || end.offset !== 1)
@@ -520,6 +524,8 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   link(1).focus();
   press('?', {shiftKey:true});
   await wait(() => find('dialog[open]')?.textContent.includes('Keyboard shortcuts'));
+  check(find('dialog[open]').textContent.includes('Move between Contents or Highlights items'),
+        'Keyboard help describes sidebar navigation');
   check([...find('dialog[open]').querySelectorAll('kbd')].some(key => key.textContent === 'Ctrl+K'),
         'Keyboard help lists Ctrl+K');
   check([...find('dialog[open]').querySelectorAll('kbd')].some(key => key.textContent === 'Alt+Shift+D'),
@@ -714,7 +720,16 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
         'Contents lists duplicate and nested headings in document order');
   check(entries[0].parentElement.style.paddingInlineStart !== entries[1].parentElement.style.paddingInlineStart,
         'Nested heading levels are indented');
-  entries[1].click();
+  check(document.activeElement === entries[0], 'Contents opens on its first heading');
+  press('k');
+  check(document.activeElement === entries[0], 'Sidebar navigation stops at the first item');
+  press('j');
+  check(document.activeElement === entries[1], 'j moves to the next heading');
+  press('ArrowUp');
+  check(document.activeElement === entries[0], 'Up moves to the previous heading');
+  window.webkit.messageHandlers.key.postMessage('Down');
+  await wait(() => document.activeElement === entries[1]);
+  window.webkit.messageHandlers.key.postMessage('Return');
   await wait(() => document.activeElement.matches('h3') && document.activeElement.querySelector('[data-text-block="end"]'));
   check(Boolean(find('.contents-panel')) === wide, 'Jump dismisses Contents only in overlay mode');
   if (!wide) {
@@ -723,6 +738,21 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   }
   press(']');
   await wait(() => find('.highlight-panel'));
+  check(document.activeElement === find('[aria-label="Close highlights"]'),
+        'An unloaded sidebar focuses its close button');
+  await wait(() => resolveSidebarHighlights);
+  resolveSidebarHighlights([
+    {id:'first-quote', selectedText:'First highlight', spans:[{blockId:'start', start:0, end:2}]},
+    {id:'broken-quote', selectedText:'Unavailable highlight', spans:[]},
+    {id:'last-quote', selectedText:'Last highlight', spans:[{blockId:'end', start:0, end:2}]}
+  ]);
+  await wait(() => document.activeElement === button('First highlight'));
+  press('ArrowDown');
+  check(document.activeElement === button('Last highlight'), 'Down skips unavailable highlights and row actions');
+  press('j');
+  check(document.activeElement === button('Last highlight'), 'Sidebar navigation stops at the last item');
+  press('k');
+  check(document.activeElement === button('First highlight'), 'k moves to the previous available highlight');
   const both = innerWidth >= 1200;
   check(Boolean(find('.contents-panel')) === both, 'Only wide windows dock both sidebars');
   if (both) {

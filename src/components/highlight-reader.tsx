@@ -1,3 +1,4 @@
+import { useListNavigation } from "@/lib/use-list-navigation";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { DocumentView } from "./document-view";
 import { Icon } from "./sidebar";
@@ -27,10 +28,10 @@ export function HighlightReader({ articleId, document: article, panel, contents,
   const body = useRef<HTMLDivElement>(null);
   const action = useRef<HTMLButtonElement>(null);
   const trash = useRef<HTMLButtonElement>(null);
-  const panelClose = useRef<HTMLButtonElement>(null);
   const [items, setItems] = useState<Highlight[]>([]);
   const lastLoad = useRef(0);
   const [loading, setLoading] = useState(true);
+  const navigation = useListNavigation(panel, loading);
   const [busy, setBusy] = useState(false);
   const [listError, setListError] = useState("");
   const [actionError, setActionError] = useState("");
@@ -144,8 +145,6 @@ export function HighlightReader({ articleId, document: article, panel, contents,
     }
   }, [actionError, busy, passage]);
 
-  useEffect(() => { if (panel) panelClose.current?.focus(); }, [panel]);
-
   async function save() {
     if (!passage || busy) return;
     setBusy(true);
@@ -237,11 +236,11 @@ export function HighlightReader({ articleId, document: article, panel, contents,
         {actionError && <p className="highlight-feedback" role="alert">{actionError}</p>}
       </div>
       {panel && (
-        <aside className="highlight-panel" aria-label="Article highlights"
+        <aside ref={navigation.listRef} onKeyDown={navigation.onKeyDown} className="highlight-panel" aria-label="Article highlights"
           data-reader-sidebar="highlights" data-latest={highlightsLatest}>
           <header className="highlight-heading">
             <h2>Highlights</h2>
-            <button ref={panelClose} className="toolbar-button ml-auto" onClick={closePanel}
+            <button ref={navigation.fallbackRef} className="toolbar-button ml-auto" onClick={closePanel}
               aria-label="Close highlights" data-sidebar-close>×</button>
           </header>
           <div className="overflow-y-auto p-4">
@@ -252,7 +251,7 @@ export function HighlightReader({ articleId, document: article, panel, contents,
             <ul className="divide-y divide-border">
               {items.map(item => (
                 <li key={item.id} className="py-3">
-                  <button className="highlight-quote" disabled={!item.spans.length}
+                  <button data-list-item className="highlight-quote" disabled={!item.spans.length}
                     onClick={() => jump(item.id)}>{item.selectedText}</button>
                   {!item.spans.length && <p>Passage unavailable</p>}
                   <button className="toolbar-button" disabled={busy || loading} onClick={() => remove(item.id)}>

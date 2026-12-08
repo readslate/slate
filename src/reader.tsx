@@ -1,3 +1,4 @@
+import { useListNavigation } from "@/lib/use-list-navigation";
 import { Appearance } from "@/components/appearance";
 import { families, readTypography, storageKey, widths, type Typography } from "@/lib/typography";
 import { loadReadingArticle, useReadingProgress } from "@/lib/reading-progress";
@@ -37,7 +38,6 @@ function ReaderPage({ articleId }: { articleId: string }) {
   const scroll = useRef<HTMLDivElement>(null);
   const focusViewport = useRef(true);
   const wasFocused = useRef(false);
-  const contentsClose = useRef<HTMLButtonElement>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -78,6 +78,7 @@ function ReaderPage({ articleId }: { articleId: string }) {
   const [type, setType] = useState(readTypography);
   const { percent: progress, beforeReflow } = useReadingProgress(visibleArticle, scroll, type, sidebars.join());
   const contentsOpen = sidebars.includes("contents");
+  const contentsNavigation = useListNavigation(contentsOpen);
   const highlightsOpen = sidebars.includes("highlights");
 
   useEffect(() => {
@@ -107,10 +108,6 @@ function ReaderPage({ articleId }: { articleId: string }) {
       setSidebars([]);
     }
   }, [focused, sidebars, beforeReflow]);
-
-  useEffect(() => {
-    if (contentsOpen) contentsClose.current?.focus({ preventScroll: true });
-  }, [contentsOpen]);
 
   function closeSidebar(sidebar: Sidebar, restoreFocus = true) {
     if (window.matchMedia("(width >= 960px)").matches) beforeReflow.current();
@@ -191,17 +188,17 @@ function ReaderPage({ articleId }: { articleId: string }) {
         <HighlightReader scrollRef={scroll} articleId={articleId} document={article.document} panel={highlightsOpen} closePanel={() => closeSidebar("highlights")}
           highlightsLatest={sidebars[sidebars.length - 1] === "highlights"}
           contents={contentsOpen && (
-            <aside className="contents-panel" aria-label="Article contents" data-reader-sidebar="contents"
+            <aside ref={contentsNavigation.listRef} onKeyDown={contentsNavigation.onKeyDown} className="contents-panel" aria-label="Article contents" data-reader-sidebar="contents"
               data-latest={sidebars[sidebars.length - 1] === "contents"}>
               <header className="highlight-heading">
                 <h2>Contents</h2>
-                <button ref={contentsClose} className="toolbar-button ml-auto" aria-label="Close contents"
+                <button ref={contentsNavigation.fallbackRef} className="toolbar-button ml-auto" aria-label="Close contents"
                   data-sidebar-close onClick={() => closeSidebar("contents")}>×</button>
               </header>
               <ol className="overflow-y-auto px-3 pb-3">
                 {headings.map(heading => (
                   <li key={heading.id} style={{ paddingInlineStart: Math.max(0, heading.level - shallowestLevel) * 10 }}>
-                    <button className="contents-link" onClick={() => jumpToHeading(heading.id)}>{heading.label}</button>
+                    <button data-list-item className="contents-link" onClick={() => jumpToHeading(heading.id)}>{heading.label}</button>
                   </li>
                 ))}
               </ol>
