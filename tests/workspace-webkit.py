@@ -546,8 +546,14 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   await wait(() => location.pathname === '/read/1' && readerActions());
   const openedViewport = find('.reader-scroll');
   check(document.activeElement === openedViewport, 'Opening with Enter focuses the article viewport');
-  check(press('j') && press('k') && document.activeElement === openedViewport,
-        'List navigation keys leave reader focus in place');
+  const currentParagraph = () => find('.reader-content p[data-reader-current]');
+  const initialParagraph = currentParagraph();
+  check(initialParagraph, 'Opening a structured article marks a paragraph');
+  press('j');
+  check(currentParagraph() !== initialParagraph && document.activeElement === openedViewport,
+        'j changes the marked paragraph while the viewport keeps focus');
+  press('k');
+  check(currentParagraph() === initialParagraph, 'k returns to the previous paragraph');
   await openAddWithShortcut();
   window.webkit.messageHandlers.key.postMessage('Escape');
   await wait(() => !urlField() && document.activeElement === openedViewport);
@@ -645,6 +651,14 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
     await wait(() => find('.reader-page article') || find('article .reader-content'));
     const reading = find('.reader-scroll');
     check(document.activeElement === reading, 'Structured and legacy articles open with viewport focus');
+    if (id === '7') {
+      const initial = currentParagraph();
+      check(initial, 'Legacy HTML paragraphs get a navigation indicator');
+      press('j');
+      check(currentParagraph() !== initial, 'Legacy HTML paragraphs support j navigation');
+      press('k');
+      check(currentParagraph() === initial, 'Legacy HTML paragraphs support k navigation');
+    }
     await document.fonts.ready;
     const anchor = find('[data-text-block="10"]');
     const position = id === '6' ? anchor.getBoundingClientRect().top - reading.getBoundingClientRect().top + 5 : 540;
@@ -704,10 +718,17 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   check(press('[') && !button('Contents'), 'Headingless articles leave Contents unavailable');
   check(document.activeElement === viewport, 'Clicking an article focuses the viewport after loading');
   viewport.scrollTop = 0;
+  await wait(() => currentParagraph() === find('.reader-content p'));
+  const beforeDown = currentParagraph();
   window.webkit.messageHandlers.key.postMessage('Down');
-  await wait(() => viewport.scrollTop > 0);
+  await wait(() => currentParagraph() !== beforeDown);
+  window.webkit.messageHandlers.key.postMessage('Up');
+  await wait(() => currentParagraph() === beforeDown);
+  check(find('.reader-content').querySelectorAll('p[data-reader-current]').length === 1 &&
+        getComputedStyle(currentParagraph(), '::before').width === '3px',
+        'Exactly one paragraph has a left-edge indicator');
   check(document.activeElement === viewport && !hasOutline(viewport),
-        'Arrow keys scroll the focused reader without outlining its viewport');
+        'Paragraph navigation keeps the viewport focused and outline-free');
   window.webkit.messageHandlers.key.postMessage('Escape');
   await wait(() => !back() && document.activeElement === link(20));
   link(19).click();

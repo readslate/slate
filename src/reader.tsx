@@ -1,3 +1,4 @@
+import { useParagraphNavigation } from "@/lib/use-paragraph-navigation";
 import { useListNavigation } from "@/lib/use-list-navigation";
 import { Appearance } from "@/components/appearance";
 import { families, readTypography, storageKey, widths, type Typography } from "@/lib/typography";
@@ -77,6 +78,7 @@ function ReaderPage({ articleId }: { articleId: string }) {
   const shallowestLevel = Math.min(...headings.map(heading => heading.level));
   const [type, setType] = useState(readTypography);
   const { percent: progress, beforeReflow } = useReadingProgress(visibleArticle, scroll, type, sidebars.join());
+  useParagraphNavigation(scroll, Boolean(visibleArticle));
   const contentsOpen = sidebars.includes("contents");
   const contentsNavigation = useListNavigation(contentsOpen);
   const highlightsOpen = sidebars.includes("highlights");

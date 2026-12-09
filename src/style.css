@@ -261,6 +261,20 @@
   margin: 0.5rem 0 0;
 }
 
+.reader-content p[data-reader-current] {
+  position: relative;
+}
+.reader-content p[data-reader-current]::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: -0.75rem;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
 .reader-content pre {
   overflow-x: auto;
   margin: 1.5rem 0;

@@ -4,6 +4,7 @@ const shortcuts = [
   ["Ctrl+K", "Add article"],
   ["j / k", "Next or previous article in the list"],
   ["j / k or ↑ / ↓", "Move between Contents or Highlights items"],
+  ["j / k or ↑ / ↓", "Move between paragraphs in the reader"],
   ["Enter", "Open the focused article"],
   ["e", "Archive or move to Library"],
   ["#", "Delete with confirmation"],
