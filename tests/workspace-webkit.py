@@ -729,6 +729,32 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
         'Exactly one paragraph has a left-edge indicator');
   check(document.activeElement === viewport && !hasOutline(viewport),
         'Paragraph navigation keeps the viewport focused and outline-free');
+  const beforeForwardScroll = viewport.scrollTop;
+  const area = viewport.getBoundingClientRect();
+  const margin = Math.min(72, area.height * 0.12);
+  const forwardSafeTop = area.top + margin;
+  const paragraphs = [...viewport.querySelectorAll('.reader-content p')];
+  while (paragraphs[paragraphs.indexOf(currentParagraph()) + 1].getBoundingClientRect().bottom <= area.bottom - margin) press('j');
+  press('j');
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    await wait(() => viewport.scrollTop > beforeForwardScroll &&
+      currentParagraph().getBoundingClientRect().top > forwardSafeTop + 2);
+  }
+  await wait(() => Math.abs(currentParagraph().getBoundingClientRect().top - forwardSafeTop) < 2);
+  for (let i = 0; i < 12; i++) press('j');
+  await wait(() => viewport.getBoundingClientRect().bottom - currentParagraph().getBoundingClientRect().bottom >= 40);
+  press('f');
+  await wait(() => find('.reader-toolbar').dataset.autohide === 'true');
+  for (let i = 0; i < 6; i++) press('k');
+  check(currentParagraph().getBoundingClientRect().top - find('.reader-toolbar').getBoundingClientRect().bottom >= 40,
+        'Reverse navigation leaves room below the Focus toolbar');
+  press('f');
+  await wait(() => find('.reader-toolbar').dataset.autohide === 'false');
+  const beforePageScroll = viewport.scrollTop;
+  window.webkit.messageHandlers.key.postMessage('space');
+  await wait(() => viewport.scrollTop > beforePageScroll + viewport.clientHeight / 2 &&
+    currentParagraph().getBoundingClientRect().top > viewport.getBoundingClientRect().top + 40 &&
+    currentParagraph().getBoundingClientRect().top < viewport.getBoundingClientRect().bottom - 40);
   window.webkit.messageHandlers.key.postMessage('Escape');
   await wait(() => !back() && document.activeElement === link(20));
   link(19).click();

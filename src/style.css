@@ -268,7 +268,7 @@
   content: "";
   position: absolute;
   inset-block: 0;
-  inset-inline-start: -0.75rem;
+  inset-inline-start: -0.95rem;
   width: 3px;
   border-radius: 2px;
   background: var(--accent);
