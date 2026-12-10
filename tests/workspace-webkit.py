@@ -236,8 +236,8 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   check(parseFloat(getComputedStyle(link(20).closest('ul')).rowGap) > 0 &&
         getComputedStyle(link(20).closest('li')).borderBottomWidth === '0px',
         'Library rows use spacing between entries');
-  check(getComputedStyle(find('.reader-toolbar')).borderBottomWidth === '0px' &&
-        getComputedStyle(articleHeader).borderBottomWidth === '0px', 'Reader chrome omits divider lines');
+  check(getComputedStyle(find('.reader-toolbar')).borderBottomWidth === '1px' &&
+        getComputedStyle(articleHeader).borderBottomWidth === '0px', 'Only the toolbar has a divider');
   check(selection.toString().trim() === paragraph.trim(), 'Article paragraph is selected');
   check(selectionColor === (dark ? 'rgb(52, 94, 148)' : 'rgb(181, 214, 255)'),
         'Article selection uses its theme blue');
@@ -337,10 +337,17 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
     check(atPassage(), 'Closing the Highlights sidebar keeps the same passage in view');
   }
   const toolbarShell = () => find('.reader-toolbar-shell');
+  const progressBar = find('.reader-progress');
+  const checkProgressAboveToolbar = () => {
+    check(Math.abs(progressBar.getBoundingClientRect().top - toolbarShell().getBoundingClientRect().top) < 1 &&
+          Number(getComputedStyle(progressBar).zIndex) > Number(getComputedStyle(toolbarShell()).zIndex),
+          'Reading progress stays above the toolbar at the top of the viewport');
+  };
   scroll.focus({preventScroll:true});
   scroll.scrollTop = 0;
   await frame();
   await wait(() => toolbarShell().dataset.retracted === 'false');
+  checkProgressAboveToolbar();
   scroll.scrollTop = scroll.scrollHeight;
   await wait(() => toolbarShell().dataset.retracted === 'true');
   check(scroll.scrollTop > 0 && toolbarShell().getBoundingClientRect().top >= 0, 'Toolbar stays at the top edge');
@@ -350,6 +357,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
     await wait(isToolbarHidden);
     window.webkit.messageHandlers.motion.postMessage('100,3');
     await wait(() => !isToolbarHidden());
+    checkProgressAboveToolbar();
     window.webkit.messageHandlers.motion.postMessage('100,100');
     await wait(isToolbarHidden);
   }

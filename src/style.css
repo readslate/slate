@@ -389,6 +389,7 @@
 }
 .reader-toolbar-shell .reader-toolbar {
   height: var(--reader-toolbar-height);
+  border-bottom: 1px solid var(--border);
   background: var(--background);
   pointer-events: auto;
 }
@@ -726,6 +727,9 @@
   padding-bottom: 0;
 }
 .reader-progress {
+  position: relative;
+  z-index: 2;
+  pointer-events: none;
   height: 2px;
   flex: none;
   background: var(--border);
