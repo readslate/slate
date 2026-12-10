@@ -52,6 +52,7 @@ const headingBlocks = [
   ]}
 ];
 let savedHighlight;
+let savedParagraphHighlight;
 let failSave = true;
 let failDelete = true;
 let failArchive = true;
@@ -95,11 +96,21 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
     return rows[20];
   }
   if (cmd === 'list_highlights') {
+    if (args.articleId === '1') return savedParagraphHighlight ? [savedParagraphHighlight] : [];
     if (args.articleId === '19') return new Promise(resolve => { resolveSidebarHighlights = resolve; });
     return savedHighlight && args.articleId === '20' ? [savedHighlight] : [];
   }
   if (cmd === 'create_highlight') {
     const {articleId, start, end} = args;
+    if (articleId === '1') {
+      const expectedEnd = '😀é'.length + 1 + paragraph.length;
+      if (start.blockId !== '0' || start.offset !== 0 || end.blockId !== '0' || end.offset !== expectedEnd)
+        throw 'Unexpected paragraph anchor ' + JSON.stringify(args);
+      if (savedParagraphHighlight) throw 'Duplicate paragraph request';
+      savedParagraphHighlight = {id:'paragraph-mark', start, end, selectedText:'😀é' + String.fromCharCode(10) + paragraph,
+        spans:[{blockId:'0', start:0, end:expectedEnd}]};
+      return savedParagraphHighlight;
+    }
     if (articleId !== '20' || start.blockId !== '1' || start.offset !== 5 || end.blockId !== '2' || end.offset !== 1)
       throw 'Unexpected anchor ' + JSON.stringify(args);
     if (failSave) { failSave = false; throw 'Please retry'; }
@@ -123,7 +134,9 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
     return {...row, description: row.id === '21' ? 'A source subtitle.' : '', publisher: row.id === '21' ? 'Journal' : '',
       publishedAt: row.id === '21' ? '2026-01-01T12:00:00Z' : null,
       readingTimeSeconds: 300, progress: savedProgress.get(row.id) ?? null,
-      document: ['7', '8', '21'].includes(row.id) ? null : {blocks: row.id === '19' ? headingBlocks : blocks},
+      document: ['7', '8', '21'].includes(row.id) ? null : {blocks: row.id === '19' ? headingBlocks :
+        row.id === '1' ? [{...blocks[0], inlines:[{type:'text', text:'😀é', marks:['bold']},
+          {type:'break'}, ...blocks[0].inlines]}, ...blocks.slice(1)] : blocks},
       contentHtml: '<p>Legacy text</p>'.repeat(row.id === '7' ? 100 : 1)};
   }
 }};
@@ -551,6 +564,12 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
         'j changes the marked paragraph while the viewport keeps focus');
   press('k');
   check(currentParagraph() === initialParagraph, 'k returns to the previous paragraph');
+  press('h', {repeat:true});
+  check(!savedParagraphHighlight, 'Held h does not start a highlight request');
+  window.webkit.messageHandlers.key.postMessage('h');
+  await wait(() => initialParagraph.querySelector('mark[data-highlight-id="paragraph-mark"]'));
+  check(document.activeElement === openedViewport && getSelection().isCollapsed,
+        'Highlighting the paragraph keeps reader focus and avoids a text selection');
   await openAddWithShortcut();
   window.webkit.messageHandlers.key.postMessage('Escape');
   await wait(() => !urlField() && document.activeElement === openedViewport);

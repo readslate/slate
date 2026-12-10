@@ -4,7 +4,7 @@ import { DocumentView } from "./document-view";
 import { Icon } from "./sidebar";
 import { appApi, errorMessage } from "@/lib/api";
 import type { ArticleDocument, Highlight } from "@/lib/article";
-import { selectedPassage, type Passage } from "@/lib/selection";
+import { paragraphHighlight, selectedPassage, type Passage } from "@/lib/selection";
 
 interface Props {
   articleId: string;
@@ -145,16 +145,18 @@ export function HighlightReader({ articleId, document: article, panel, contents,
     }
   }, [actionError, busy, passage]);
 
-  async function save() {
-    if (!passage || busy) return;
+  async function save(target: Pick<Passage, "start" | "end">, clearSelection: boolean) {
+    if (busy) return;
     setBusy(true);
     setActionError("");
     try {
-      const saved = await appApi.createHighlight(articleId, passage.start, passage.end);
+      const saved = await appApi.createHighlight(articleId, target.start, target.end);
       if (!body.current) return;
       setItems(current => [...current.filter(h => h.id !== saved.id), saved]);
-      window.getSelection()?.removeAllRanges();
-      setPassage(null);
+      if (clearSelection) {
+        window.getSelection()?.removeAllRanges();
+        setPassage(null);
+      }
       await reload();
     } catch (err) {
       if (!body.current) return;
@@ -209,7 +211,19 @@ export function HighlightReader({ articleId, document: article, panel, contents,
   return (
     <div className="highlight-layout">
       {contents}
-      <div ref={scrollRef} className="reader-scroll" tabIndex={0} role="region" aria-label="Article">
+      <div ref={scrollRef} className="reader-scroll" tabIndex={0} role="region" aria-label="Article"
+        onKeyDown={event => {
+          if (event.key !== "h" || event.target !== event.currentTarget || event.defaultPrevented ||
+              event.repeat || event.nativeEvent.isComposing || event.altKey || event.ctrlKey ||
+              event.metaKey || event.shiftKey || menu ||
+              window.getSelection()?.isCollapsed === false ||
+              document.querySelector(':popover-open, [role="dialog"][aria-modal="true"], dialog[open]')) return;
+          const block = body.current?.querySelector<HTMLElement>("p[data-reader-current] > [data-text-block]");
+          const target = block && paragraphHighlight(block);
+          if (!target) return;
+          event.preventDefault();
+          void save(target, false);
+        }}>
         <article className="reader-page">
           {header}
           <div ref={body} onContextMenu={openHighlightMenu}>
@@ -218,7 +232,7 @@ export function HighlightReader({ articleId, document: article, panel, contents,
         </article>
         {passage && (
           <button ref={action} className="highlight-action" disabled={busy || loading}
-            onMouseDown={event => event.preventDefault()} onClick={save}>
+            onMouseDown={event => event.preventDefault()} onClick={() => void save(passage, true)}>
             {busy ? "Saving…" : "Highlight"}
           </button>
         )}

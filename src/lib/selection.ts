@@ -11,6 +11,14 @@ function length(range: Range) {
   return (fragment.textContent ?? "").length + fragment.querySelectorAll("br").length;
 }
 
+export function paragraphHighlight(block: HTMLElement): Pick<Passage, "start" | "end"> | null {
+  const blockId = block.dataset.textBlock;
+  if (!blockId || !block.textContent?.trim()) return null;
+  const range = document.createRange();
+  range.selectNodeContents(block);
+  return { start: { blockId, offset: 0 }, end: { blockId, offset: length(range) } };
+}
+
 // Each element owns exactly one block's text, including explicit line breaks.
 // List markers, nested lists, image alt text and layout whitespace are outside it.
 export function selectedPassage(root: HTMLElement): Passage | null {
