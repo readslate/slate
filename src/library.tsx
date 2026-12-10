@@ -7,7 +7,7 @@ import { AddArticleDialog } from "@/components/add-article-dialog";
 import { Icon, Sidebar } from "@/components/sidebar";
 import { appApi, errorMessage, type ArticleListItem } from "@/lib/api";
 import { useArticleSearch } from "@/lib/use-article-search";
-import { changeFullscreen, setFocusDecorations } from "@/lib/fullscreen";
+import { changeFullscreen } from "@/lib/fullscreen";
 import { Outlet, useMatch, useNavigate } from "react-router-dom";
 
 export default function Workspace() {
@@ -44,7 +44,6 @@ export default function Workspace() {
     return () => { lastRequest.current++; };
   }, [archived, load]);
 
-  const [focus, setFocus] = useState(false);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const [deleteTarget, setDeleteTarget] = useState<ActionArticle & { trigger: HTMLElement }>();
@@ -60,22 +59,7 @@ export default function Workspace() {
   const lastArticle = useRef<string | undefined>(undefined);
   const restoreRow = useRef<string | undefined>(undefined);
   const currentView = useRef({ articleId, archived, home, articles });
-  const focused = Boolean(articleId && focus);
-
-  useEffect(() => {
-    if (!focused) return;
-    setFocusDecorations(true);
-    return () => setFocusDecorations(false);
-  }, [focused]);
-
   const windowShortcutPending = useRef(false);
-
-  function toggleFocus() {
-    setFocus(current => !current);
-    if (!focused) {
-      reader.current?.querySelector<HTMLElement>(".reader-scroll")?.focus({ preventScroll: true });
-    }
-  }
 
   function openSearch() {
     focusSearch.current = true;
@@ -103,7 +87,6 @@ export default function Workspace() {
     if (articleId && articleId !== previous) {
       restoreRow.current = undefined;
     } else if (!articleId && previous) {
-      setFocus(false);
       restoreRow.current = focusSearch.current ? undefined : previous;
     }
   }, [articleId]);
@@ -233,10 +216,6 @@ export default function Workspace() {
             selection.removeAllRanges();
             return;
           }
-          if (focused) {
-            setFocus(false);
-            return;
-          }
           if (searchOpen && !articleId && library.current?.contains(active)) {
             closeSearch();
             document.querySelector<HTMLButtonElement>('[aria-label="Search articles"]')?.focus();
@@ -258,11 +237,6 @@ export default function Workspace() {
       const inList = library.current?.contains(active);
       const inReader = reader.current?.contains(active);
       const row = active.closest<HTMLAnchorElement>("[data-article-id]");
-      if (key === "f" && articleId) {
-        event.preventDefault();
-        if (!event.repeat) toggleFocus();
-        return;
-      }
       if ((key === "[" || key === "]") && !event.shiftKey) {
         const sidebar = key === "[" ? "contents" : "highlights";
         const toggle = reader.current?.querySelector<HTMLButtonElement>(`[data-sidebar-toggle="${sidebar}"]`);
@@ -407,15 +381,10 @@ export default function Workspace() {
       </main>
       {articleId && (
         <main ref={reader} className="reader-pane" aria-label="Reader">
-          <Outlet context={{ actions, focused, controls: <>
+          <Outlet context={{ actions, controls: <>
             <button className="toolbar-button size-9" aria-label={`Back to ${collection}`}
               title={`Back to ${collection}`} onClick={() => navigate(home)}>
               <Icon name="chevronLeft" />
-            </button>
-            <button className="toolbar-button focus-toggle" aria-pressed={focused}
-              title={focused ? "Exit focus (F)" : "Focus (F)"} aria-keyshortcuts="F"
-              onClick={toggleFocus}>
-              <Icon name={focused ? "restore" : "focus"} /> {focused ? "Exit focus" : "Focus"}
             </button>
           </> }} />
         </main>

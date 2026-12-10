@@ -9,8 +9,6 @@ const paths = {
   add: "M12 5v14 M5 12h14",
   theme: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M12 3v18",
   chevronLeft: "M15 6l-6 6 6 6",
-  focus: "M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5",
-  restore: "M9 4v5H4 M20 9h-5V4 M15 20v-5h5 M4 15h5v5",
 };
 
 export function Icon({ name }: { name: keyof typeof paths | "more" }) {

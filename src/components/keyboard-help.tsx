@@ -10,7 +10,6 @@ const shortcuts = [
   ["#", "Delete with confirmation"],
   ["[", "Toggle article contents"],
   ["]", "Toggle highlights"],
-  ["f", "Toggle reader focus mode"],
   ["F11", "Toggle fullscreen"],
   ["Escape", "Dismiss the current layer"],
   ["/", "Search saved articles"],

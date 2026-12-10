@@ -350,6 +350,7 @@
   overflow: hidden;
   --collection-width: 48rem;
   --highlight-width: 300px;
+  --reader-toolbar-height: 48px;
 }
 .workspace > [hidden] {
   display: none;
@@ -378,34 +379,35 @@
   align-items: center;
   gap: 4px;
 }
-.reader-toolbar[data-autohide="true"] {
-  margin-bottom: -48px;
-  z-index: 1;
-  clip-path: inset(0 0 40px);
-}
-.reader-pane:has(.reader-toolbar[data-autohide="true"]) .reader-scroll {
-  padding-top: 48px;
-}
-.reader-toolbar[data-autohide="true"]:is(:hover, :focus-within) {
-  background: var(--background);
-  clip-path: none;
-}
-.reader-toolbar[data-autohide="true"] :is(.reader-navigation, .reader-tools) {
-  opacity: 0;
+.reader-toolbar-shell {
+  position: relative;
+  flex: 0 0 var(--reader-toolbar-height);
+  margin-block-end: calc(-1 * var(--reader-toolbar-height));
+  overflow: clip;
   pointer-events: none;
+  z-index: 1;
 }
-.reader-toolbar[data-autohide="true"]:is(:hover, :focus-within) :is(.reader-navigation, .reader-tools) {
-  opacity: 1;
+.reader-toolbar-shell .reader-toolbar {
+  height: var(--reader-toolbar-height);
+  background: var(--background);
   pointer-events: auto;
 }
-@media (hover: none) {
-  .reader-toolbar[data-autohide="true"] {
-    background: var(--background);
-    clip-path: none;
-  }
-  .reader-toolbar[data-autohide="true"] :is(.reader-navigation, .reader-tools) {
-    opacity: 1;
+@media (hover: hover) {
+  .reader-toolbar-shell::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: 8px;
     pointer-events: auto;
+  }
+  .reader-toolbar-shell[data-retracted="true"]:not(:hover, :focus-within, :has(:popover-open)) .reader-toolbar {
+    transform: translateY(-100%);
+    pointer-events: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .reader-toolbar-shell:not(:has(:popover-open)) .reader-toolbar {
+    transition: transform 150ms ease-out;
   }
 }
 .rail-button {
@@ -498,6 +500,8 @@
   font: 500 0.8125rem/1.4 var(--font-sans);
 }
 .reader-scroll {
+  padding-top: var(--reader-toolbar-height);
+  scroll-padding-top: var(--reader-toolbar-height);
   padding-inline: 24px;
 }
 .reader-page {

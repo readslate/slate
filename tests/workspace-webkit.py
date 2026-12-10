@@ -62,14 +62,8 @@ let resolveSidebarHighlights;
 let listState = 'error';
 const savedProgress = new Map();
 let fullscreen = false;
-let decorated = true;
 window.isTauri = true;
 window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke: async (cmd, args) => {
-  if (cmd === 'plugin:window|is_decorated') return decorated;
-  if (cmd === 'plugin:window|set_decorations') {
-    decorated = args.value;
-    return;
-  }
   if (cmd === 'plugin:window|is_fullscreen') return fullscreen;
   if (cmd === 'plugin:window|set_fullscreen') {
     fullscreen = args.value;
@@ -332,8 +326,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
       const box = passage.getBoundingClientRect();
       return box.top < top && box.bottom > top;
     };
-    passage.scrollIntoView({block:'start'});
-    scroll.scrollTop += 8;
+    scroll.scrollTop += passage.getBoundingClientRect().top - scroll.getBoundingClientRect().top + 8;
     await frame();
     check(atPassage(), 'The test passage is at the top of the reader');
     button('Highlights').click();
@@ -343,52 +336,51 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
     await wait(() => !find('.highlight-panel'));
     check(atPassage(), 'Closing the Highlights sidebar keeps the same passage in view');
   }
+  const toolbarShell = () => find('.reader-toolbar-shell');
+  scroll.focus({preventScroll:true});
+  scroll.scrollTop = 0;
+  await frame();
+  await wait(() => toolbarShell().dataset.retracted === 'false');
   scroll.scrollTop = scroll.scrollHeight;
-  check(scroll.scrollTop > 0 && back().getBoundingClientRect().top >= 0, 'Navigation at article end');
+  await wait(() => toolbarShell().dataset.retracted === 'true');
+  check(scroll.scrollTop > 0 && toolbarShell().getBoundingClientRect().top >= 0, 'Toolbar stays at the top edge');
+  const isToolbarHidden = () => find('.reader-toolbar').getBoundingClientRect().bottom <= toolbarShell().getBoundingClientRect().top + 1;
+  if (matchMedia('(hover: hover)').matches) {
+    window.webkit.messageHandlers.motion.postMessage('100,100');
+    await wait(isToolbarHidden);
+    window.webkit.messageHandlers.motion.postMessage('100,3');
+    await wait(() => !isToolbarHidden());
+    window.webkit.messageHandlers.motion.postMessage('100,100');
+    await wait(isToolbarHidden);
+  }
+  back().focus();
+  await wait(() => !isToolbarHidden());
+  scroll.focus({preventScroll:true});
+  scroll.scrollTop -= 50;
+  await wait(() => toolbarShell().dataset.retracted === 'false' && !isToolbarHidden());
+  scroll.scrollTop = scroll.scrollHeight;
+  await wait(() => toolbarShell().dataset.retracted === 'true');
   if (wide) {
     const top = find('article pre').getBoundingClientRect().top;
-    const focus = find('.focus-toggle');
-    const toolbarGap = () => focus.getBoundingClientRect().left - back().getBoundingClientRect().right;
-    check(toolbarGap() >= 0 && toolbarGap() <= 8, 'Focus sits beside Back');
-    const highlights = button('Highlights');
-    highlights.focus();
-    press('f');
-    await wait(() => !find('button[aria-label="Appearance"]'));
-    await wait(() => !decorated);
-    check(!fullscreen, 'Focus mode keeps the app windowed');
-    check(document.activeElement === scroll, 'Focus mode moves focus into the reading viewport');
-    const navigation = focus.closest('.reader-navigation');
-    check(getComputedStyle(navigation).opacity === '0', 'Focus mode hides the reader controls');
-    check(focus.title === 'Exit focus (F)', 'Focus tooltip shows f');
-    check(toolbarGap() >= 0 && toolbarGap() <= 8, 'Exit focus sits beside Back');
-    check(Math.abs(find('article pre').getBoundingClientRect().top - top) < 2, 'Passage retained');
-    check(!visible(rail) && !button('Show library'), 'Focus hides library controls');
-    focus.focus();
-    check(getComputedStyle(navigation).opacity === '1', 'Keyboard focus reveals the reader controls');
     const focusTheme = darkTheme();
     themeShortcut();
     await wait(() => darkTheme() !== focusTheme);
-    check(document.activeElement === focus && !visible(rail), 'Theme shortcut preserves reader focus mode');
+    check(document.activeElement === scroll && !visible(rail), 'Theme shortcut preserves reader focus');
     themeShortcut();
     await wait(() => darkTheme() === focusTheme);
     await openAddWithShortcut();
     window.webkit.messageHandlers.key.postMessage('Escape');
-    await wait(() => !urlField() && document.activeElement === focus);
-    check(!visible(pane) && location.pathname === '/read/20', 'Add article preserves reader focus mode');
+    await wait(() => !urlField() && document.activeElement === scroll);
+    check(!visible(pane) && location.pathname === '/read/20', 'Add article preserves the reader');
     press('F11');
     await wait(() => fullscreen);
     getSelection().selectAllChildren(find('.reader-content p'));
     press('Escape');
-    check(getSelection().isCollapsed && fullscreen && focus.getAttribute('aria-pressed') === 'true',
-          'Escape clears selection before exiting either mode');
-    press('Escape');
-    await wait(() => find('button[aria-label="Appearance"]'));
-    check(fullscreen && location.pathname === '/read/20', 'Escape exits Focus and preserves fullscreen');
+    check(getSelection().isCollapsed && fullscreen, 'Escape clears selection before exiting fullscreen');
     press('Escape');
     await wait(() => !fullscreen);
-    check(decorated, 'The title bar returns after exiting Focus and fullscreen');
     check(location.pathname === '/read/20', 'Escape exits fullscreen and keeps the article open');
-    check(Math.abs(find('article pre').getBoundingClientRect().top - top) < 2, 'Exit focus retains passage');
+    check(Math.abs(find('article pre').getBoundingClientRect().top - top) < 2, 'Toolbar visibility preserves the passage');
     back().click();
     await wait(() => visible(pane));
     link(21).click();
@@ -404,15 +396,12 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
     check(find('.reader-page header').textContent.includes('A source subtitle.') &&
           find('.reader-page header').textContent.includes('Journal') &&
           !find('.reader-page header').textContent.includes('Saved '), 'Reader shows source subtitle, publisher, and publication date');
-    button('Focus').click();
-    await wait(() => find('.focus-toggle')?.getAttribute('aria-pressed') === 'true');
     check(link(21).getAttribute('aria-current') === 'page', 'Selected row');
   }
   const selected = wide ? 21 : 20;
   back().focus();
   window.webkit.messageHandlers.key.postMessage('Return');
   await wait(() => location.pathname === '/' && document.activeElement === link(selected));
-  await wait(() => decorated);
   check(visible(rail) && visible(pane) && !find('.reader-pane'), 'Back returns to the standalone library');
   check(pane.offsetWidth === homeWidth, 'Back restores collection geometry');
   const bounds = link(selected).getBoundingClientRect();
@@ -732,7 +721,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   const beforeForwardScroll = viewport.scrollTop;
   const area = viewport.getBoundingClientRect();
   const margin = Math.min(72, area.height * 0.12);
-  const forwardSafeTop = area.top + margin;
+  const forwardSafeTop = Math.max(area.top, toolbarShell().getBoundingClientRect().bottom) + margin;
   const paragraphs = [...viewport.querySelectorAll('.reader-content p')];
   while (paragraphs[paragraphs.indexOf(currentParagraph()) + 1].getBoundingClientRect().bottom <= area.bottom - margin) press('j');
   press('j');
@@ -743,13 +732,9 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   await wait(() => Math.abs(currentParagraph().getBoundingClientRect().top - forwardSafeTop) < 2);
   for (let i = 0; i < 12; i++) press('j');
   await wait(() => viewport.getBoundingClientRect().bottom - currentParagraph().getBoundingClientRect().bottom >= 40);
-  press('f');
-  await wait(() => find('.reader-toolbar').dataset.autohide === 'true');
   for (let i = 0; i < 6; i++) press('k');
-  check(currentParagraph().getBoundingClientRect().top - find('.reader-toolbar').getBoundingClientRect().bottom >= 40,
-        'Reverse navigation leaves room below the Focus toolbar');
-  press('f');
-  await wait(() => find('.reader-toolbar').dataset.autohide === 'false');
+  check(currentParagraph().getBoundingClientRect().top - toolbarShell().getBoundingClientRect().bottom >= 40,
+        'Reverse navigation leaves room below the toolbar');
   const beforePageScroll = viewport.scrollTop;
   window.webkit.messageHandlers.key.postMessage('space');
   await wait(() => viewport.scrollTop > beforePageScroll + viewport.clientHeight / 2 &&
@@ -818,17 +803,21 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   await wait(() => !find('.highlight-panel'));
   press('[');
   await wait(() => find('.contents-panel'));
-  press('f');
-  await wait(() => !find('.contents-panel') && find('.focus-toggle').getAttribute('aria-pressed') === 'true');
+  press('[');
+  await wait(() => !find('.contents-panel') && document.activeElement === find('.reader-scroll'));
+  find('.reader-scroll').scrollTop = 0;
+  await frame();
+  await wait(() => toolbarShell().dataset.retracted === 'false');
+  find('.reader-scroll').scrollTop = 80;
+  await wait(() => toolbarShell().dataset.retracted === 'true');
   const contentsTool = button('Contents');
-  check(getComputedStyle(contentsTool.closest('.reader-tools')).opacity === '0', 'Focus hides sidebar toolbar controls');
   contentsTool.focus();
-  check(getComputedStyle(contentsTool.closest('.reader-tools')).opacity === '1', 'Focusing a sidebar control reveals it');
+  await wait(() => !isToolbarHidden());
   contentsTool.click();
   await wait(() => find('.contents-panel')?.contains(document.activeElement));
   press('[');
   await wait(() => !find('.contents-panel') && document.activeElement === find('.reader-scroll'));
-  check(getComputedStyle(contentsTool.closest('.reader-tools')).opacity === '0', 'Returning to the reader hides the toolbar');
+  if (matchMedia('(hover: hover)').matches) await wait(isToolbarHidden);
   press('F11');
   await wait(() => fullscreen);
   press('[');
@@ -841,10 +830,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
     press('Escape');
     await wait(() => !find('.contents-panel') && document.activeElement === find('.reader-scroll'));
   }
-  check(fullscreen && find('.focus-toggle').getAttribute('aria-pressed') === 'true',
-        'Escape dismisses sidebars before leaving Focus or fullscreen');
-  press('Escape');
-  await wait(() => find('.focus-toggle').getAttribute('aria-pressed') === 'false');
+  check(fullscreen, 'Escape dismisses sidebars before leaving fullscreen');
   press(']');
   await wait(() => find('.highlight-panel')?.contains(document.activeElement));
   press(']');
@@ -894,6 +880,17 @@ def run(url, width):
 
     manager.register_script_message_handler("key")
     manager.connect("script-message-received::key", send_key)
+    def move_pointer(_, message):
+        x, y = map(int, message.get_js_value().to_string().split(','))
+        event = Gdk.Event.new(Gdk.EventType.MOTION_NOTIFY)
+        event.motion.window = view.get_window()
+        event.motion.x = x
+        event.motion.y = y
+        event.set_device(view.get_display().get_default_seat().get_pointer())
+        view.event(event)
+
+    manager.register_script_message_handler("motion")
+    manager.connect("script-message-received::motion", move_pointer)
     window = Gtk.OffscreenWindow()
     window.set_default_size(width, 760)
     window.add(view)

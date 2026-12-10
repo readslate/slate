@@ -37,8 +37,9 @@ function ReaderPage({ articleId }: { articleId: string }) {
   const [article, setArticle] = useState<ArticleDTO | null>(null);
   const [sidebars, setSidebars] = useState<Sidebar[]>([]);
   const scroll = useRef<HTMLDivElement>(null);
+  const toolbarShell = useRef<HTMLDivElement>(null);
+  const toolbarArticle = useRef<ArticleDTO | null>(null);
   const focusViewport = useRef(true);
-  const wasFocused = useRef(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -70,8 +71,8 @@ function ReaderPage({ articleId }: { articleId: string }) {
     };
   }, [articleId]);
 
-  const { controls, actions, focused } = useOutletContext<{
-    controls: ReactNode; actions: ArticleActionHandlers; focused: boolean;
+  const { controls, actions } = useOutletContext<{
+    controls: ReactNode; actions: ArticleActionHandlers;
   }>();
   const visibleArticle = article?.archived === actions.archived ? article : null;
   const headings = useMemo(() => collectHeadings(visibleArticle?.document?.blocks ?? []), [visibleArticle]);
@@ -101,15 +102,6 @@ function ReaderPage({ articleId }: { articleId: string }) {
     wide.addEventListener("change", fitSidebars);
     return () => wide.removeEventListener("change", fitSidebars);
   }, [sidebars, beforeReflow]);
-
-  useLayoutEffect(() => {
-    const enteringFocus = focused && !wasFocused.current;
-    wasFocused.current = focused;
-    if (enteringFocus && sidebars.length) {
-      beforeReflow.current();
-      setSidebars([]);
-    }
-  }, [focused, sidebars, beforeReflow]);
 
   function closeSidebar(sidebar: Sidebar, restoreFocus = true) {
     if (window.matchMedia("(width >= 960px)").matches) beforeReflow.current();
@@ -143,6 +135,26 @@ function ReaderPage({ articleId }: { articleId: string }) {
       focusViewport.current = false;
     }
   }, [visibleArticle]);
+  useLayoutEffect(() => {
+    const viewport = scroll.current;
+    const toolbar = toolbarShell.current;
+    if (!viewport || !toolbar) return;
+
+    let previousTop = Math.max(0, viewport.scrollTop);
+    if (toolbarArticle.current !== visibleArticle || previousTop === 0) {
+      toolbar.dataset.retracted = String(previousTop > 0);
+    }
+    toolbarArticle.current = visibleArticle;
+    const onScroll = () => {
+      const top = Math.max(0, viewport.scrollTop);
+      if (top === previousTop) return;
+      toolbar.dataset.retracted = String(top > 0 && top > previousTop);
+      previousTop = top;
+    };
+    viewport.addEventListener("scroll", onScroll, { passive: true });
+    return () => viewport.removeEventListener("scroll", onScroll);
+  }, [visibleArticle, sidebars, type]);
+
   function changeTypography(next: Typography) {
     beforeReflow.current();
     setType(next);
@@ -162,25 +174,25 @@ function ReaderPage({ articleId }: { articleId: string }) {
 
   return (
     <div className="contents" style={style}>
-      <header className="reader-toolbar" data-autohide={focused}>
-        <div className="reader-navigation">{controls}</div>
-        {article && (
-          <div className="reader-tools ml-auto flex items-center gap-1">
-            {headings.length > 0 && (
-              <button className="toolbar-button" aria-expanded={contentsOpen}
-                data-sidebar-toggle="contents" aria-keyshortcuts="[" onClick={() => toggleSidebar("contents")}>Contents</button>
-            )}
-            {article.document && (
-              <button className="toolbar-button" aria-expanded={highlightsOpen}
-                data-sidebar-toggle="highlights" aria-keyshortcuts="]" onClick={() => toggleSidebar("highlights")}>Highlights</button>
-            )}
-            {!focused && <>
+      <div className="reader-toolbar-shell" ref={toolbarShell}>
+        <header className="reader-toolbar">
+          <div className="reader-navigation">{controls}</div>
+          {article && (
+            <div className="reader-tools ml-auto flex items-center gap-1">
+              {headings.length > 0 && (
+                <button className="toolbar-button" aria-expanded={contentsOpen}
+                  data-sidebar-toggle="contents" aria-keyshortcuts="[" onClick={() => toggleSidebar("contents")}>Contents</button>
+              )}
+              {article.document && (
+                <button className="toolbar-button" aria-expanded={highlightsOpen}
+                  data-sidebar-toggle="highlights" aria-keyshortcuts="]" onClick={() => toggleSidebar("highlights")}>Highlights</button>
+              )}
               <Appearance value={type} change={changeTypography} />
               <ArticleActions article={{ id: article.id, title: article.title || "Untitled" }} {...actions} />
-            </>}
-          </div>
-        )}
-      </header>
+            </div>
+          )}
+        </header>
+      </div>
       {article && (
         <div className="reader-progress" role="progressbar" aria-label="Reading progress" aria-valuenow={progress}>
           <div className="reader-progress-fill" style={{ transform: `scaleX(${progress / 100})` }} />

@@ -5,7 +5,7 @@ export function useParagraphNavigation(scrollRef: RefObject<HTMLDivElement | nul
     const element = scrollRef.current;
     if (!element || !articleLoaded) return;
     const viewport = element;
-    const toolbar = viewport.closest(".reader-pane")?.querySelector(".reader-toolbar");
+    const toolbar = viewport.closest(".reader-pane")?.querySelector(".reader-toolbar-shell");
 
     const paragraphs = [...viewport.querySelectorAll<HTMLParagraphElement>(".reader-content p")]
       .filter(paragraph => paragraph.textContent?.trim());
