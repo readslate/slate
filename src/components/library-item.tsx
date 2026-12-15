@@ -16,7 +16,7 @@ export function LibraryItem({ item, actions, showArchive = false }: { item: Arti
       <NavLink
         data-article-id={item.id}
         to={articlePath(item.id, actions.archived)}
-        className="library-row block rounded-md px-3 py-4 hover:bg-surface"
+        className="library-row"
       >
         <h2 className="wrap-anywhere line-clamp-2 pr-9 text-base font-medium leading-snug">
           {title}

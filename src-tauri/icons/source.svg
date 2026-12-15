@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img">
+  <title>Slate app icon</title>
+  <rect x="9" y="9" width="238" height="238" rx="55" fill="#25272c"/>
+  <g transform="translate(24 24) scale(.8125)"><path fill="#fcfcfb" fill-rule="evenodd" d="M73 37H151L204 90V197Q204 219 182 219H73Q51 219 51 197V59Q51 37 73 37Z"/><path fill="#b5d6ff" d="M80 116H179L151 144H80Z"/></g>
+</svg>

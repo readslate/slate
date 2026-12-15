@@ -8,9 +8,7 @@ const paths = {
   library: "M4 4h3v16H4z M10 4h3v16h-3z M15 5l3-1 4 15-3 1z",
   add: "M12 5v14 M5 12h14",
   theme: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M12 3v18",
-  close: "M6 6l12 12 M18 6L6 18",
-  focus: "M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5",
-  restore: "M9 4v5H4 M20 9h-5V4 M15 20v-5h5 M4 15h5v5",
+  chevronLeft: "M15 6l-6 6 6 6",
 };
 
 export function Icon({ name }: { name: keyof typeof paths | "more" }) {
@@ -31,13 +29,14 @@ export function Icon({ name }: { name: keyof typeof paths | "more" }) {
   );
 }
 
-export function Sidebar({ onAddClick, archived, searching, onSearch, onCollection, themeButtonRef }: {
+export function Sidebar({ onAddClick, archived, searching, onSearch, onCollection, themeButtonRef, hidden }: {
   onAddClick: () => void;
   archived: boolean;
   searching: boolean;
   onSearch: () => void;
   onCollection: () => void;
   themeButtonRef: Ref<HTMLButtonElement>;
+  hidden: boolean;
 }) {
   const [dark, setDark] = useState(() => {
     const saved = localStorage.getItem("theme");
@@ -50,26 +49,30 @@ export function Sidebar({ onAddClick, archived, searching, onSearch, onCollectio
   const themeLabel = dark ? "Light mode" : "Dark mode";
 
   return (
-    <nav className="app-rail" aria-label="App navigation">
+    <nav className="app-rail" aria-label="App navigation" hidden={hidden}>
       <Link to="/" onClick={onCollection} aria-current={!searching && !archived ? "location" : undefined} className="rail-button" title="Library" aria-label="Library">
         <Icon name="library" />
+        <span>Library</span>
       </Link>
       <Link to="/archive" onClick={onCollection} aria-current={!searching && archived ? "location" : undefined} className="rail-button" title="Archive" aria-label="Archive">
         <Icon name="archive" />
+        <span>Archive</span>
       </Link>
-      <h1 className="mobile-library-title truncate">{searching ? "Search" : archived ? "Archive" : "Library"}</h1>
       <button type="button" className="rail-button" title="Search articles (/)" aria-label="Search articles"
         aria-keyshortcuts="/" aria-pressed={searching} onClick={onSearch}>
         <Icon name="search" />
+        <span>Search</span>
       </button>
       <button type="button" className="rail-button" title="Add article (Ctrl+K)" aria-label="Add article"
         aria-keyshortcuts="Control+K" onClick={onAddClick}>
         <Icon name="add" />
+        <span>Add article</span>
       </button>
       <button ref={themeButtonRef} type="button" className="rail-button theme-toggle"
         title={`${themeLabel} (Alt+Shift+D)`} aria-label={themeLabel} aria-keyshortcuts="Alt+Shift+D"
         onClick={() => setDark(current => !current)}>
         <Icon name="theme" />
+        <span>{themeLabel}</span>
       </button>
     </nav>
   );

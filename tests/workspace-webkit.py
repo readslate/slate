@@ -23,7 +23,7 @@ class Assets(SimpleHTTPRequestHandler):
         super().__init__(*args, directory=DIST)
 
     def do_GET(self):
-        if self.path.startswith("/read/") or self.path.startswith("/archive"):
+        if self.path.startswith("/read/") or self.path in ("/library", "/archive") or self.path.startswith("/archive/read/"):
             self.path = "/index.html"
         super().do_GET()
 
@@ -44,16 +44,32 @@ blocks.push({id: 'code', type:'code', text: 'long_expression'.repeat(60)});
 blocks[1].inlines = [{type:'text',text:'😀é',marks:['bold']},{type:'break'},{type:'link',text:'repeat',href:'https://example.test'}];
 const listItem = {...blocks[1], type:'list_item', children:[blocks[2]]};
 blocks.splice(1, 2, {id:'multi-paragraph-list', type:'list', children:[listItem]});
+const headingBlocks = [
+  {id:'start', type:'heading', level:2, text:'Setup'},
+  ...blocks,
+  {id:'nested', type:'quote', children:[
+    {id:'end', type:'heading', level:3, inlines:[{type:'text', text:'Setup', marks:['italic']}]}
+  ]}
+];
 let savedHighlight;
+let savedParagraphHighlight;
 let failSave = true;
 let failDelete = true;
 let failArchive = true;
 let failArticleDelete = true;
 let failSearch = true;
 let resolveSlowSearch;
+let resolveSidebarHighlights;
 let listState = 'error';
 const savedProgress = new Map();
-window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
+let fullscreen = false;
+window.isTauri = true;
+window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke: async (cmd, args) => {
+  if (cmd === 'plugin:window|is_fullscreen') return fullscreen;
+  if (cmd === 'plugin:window|set_fullscreen') {
+    fullscreen = args.value;
+    return;
+  }
   if (cmd === 'search_articles') {
     if (args.query === 'slow') return new Promise(resolve => { resolveSlowSearch = resolve; });
     if (args.query === 'retry' && failSearch) { failSearch = false; throw 'Search failed'; }
@@ -79,9 +95,22 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
     listState = 'loaded';
     return rows[20];
   }
-  if (cmd === 'list_highlights') return savedHighlight && args.articleId === '20' ? [savedHighlight] : [];
+  if (cmd === 'list_highlights') {
+    if (args.articleId === '1') return savedParagraphHighlight ? [savedParagraphHighlight] : [];
+    if (args.articleId === '19') return new Promise(resolve => { resolveSidebarHighlights = resolve; });
+    return savedHighlight && args.articleId === '20' ? [savedHighlight] : [];
+  }
   if (cmd === 'create_highlight') {
     const {articleId, start, end} = args;
+    if (articleId === '1') {
+      const expectedEnd = '😀é'.length + 1 + paragraph.length;
+      if (start.blockId !== '0' || start.offset !== 0 || end.blockId !== '0' || end.offset !== expectedEnd)
+        throw 'Unexpected paragraph anchor ' + JSON.stringify(args);
+      if (savedParagraphHighlight) throw 'Duplicate paragraph request';
+      savedParagraphHighlight = {id:'paragraph-mark', start, end, selectedText:'😀é' + String.fromCharCode(10) + paragraph,
+        spans:[{blockId:'0', start:0, end:expectedEnd}]};
+      return savedParagraphHighlight;
+    }
     if (articleId !== '20' || start.blockId !== '1' || start.offset !== 5 || end.blockId !== '2' || end.offset !== 1)
       throw 'Unexpected anchor ' + JSON.stringify(args);
     if (failSave) { failSave = false; throw 'Please retry'; }
@@ -105,7 +134,9 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
     return {...row, description: row.id === '21' ? 'A source subtitle.' : '', publisher: row.id === '21' ? 'Journal' : '',
       publishedAt: row.id === '21' ? '2026-01-01T12:00:00Z' : null,
       readingTimeSeconds: 300, progress: savedProgress.get(row.id) ?? null,
-      document: ['7', '8', '21'].includes(row.id) ? null : {blocks},
+      document: ['7', '8', '21'].includes(row.id) ? null : {blocks: row.id === '19' ? headingBlocks :
+        row.id === '1' ? [{...blocks[0], inlines:[{type:'text', text:'😀é', marks:['bold']},
+          {type:'break'}, ...blocks[0].inlines]}, ...blocks.slice(1)] : blocks},
       contentHtml: '<p>Legacy text</p>'.repeat(row.id === '7' ? 100 : 1)};
   }
 }};
@@ -123,7 +154,7 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   const link = id => find('[data-article-id="' + id + '"]');
   const visible = element => !!element.getClientRects().length;
   const button = text => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === text);
-  const close = () => find('button[aria-label="Close article"]');
+  const back = () => find('.reader-toolbar button[aria-label^="Back to "]');
   const press = (key, options = {}) => (document.activeElement || document.body)
     .dispatchEvent(new KeyboardEvent('keydown', {key, bubbles:true, cancelable:true, ...options}));
   const addShortcut = (options = {}) => press('k', {ctrlKey:true, ...options});
@@ -143,11 +174,10 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   await wait(() => button('Retry'));
   if (location.pathname !== '/') {
     await wait(() => find('article pre'));
-    close().click();
-    await wait(() => location.pathname === '/' && !close());
+    back().click();
+    await wait(() => location.pathname === '/' && !back());
   }
   const pane = find('.library-pane');
-  const reader = find('.reader-pane');
   const rail = find('.app-rail');
   const libraryLink = rail.querySelector('a[aria-label="Library"]');
   const railAdd = rail.querySelector('button[aria-label="Add article"]');
@@ -165,10 +195,14 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   themeButton.click();
   await wait(() => darkTheme() === initialTheme);
   check(libraryLink.getAttribute('aria-current') === 'location', 'Library is current on home');
-  check(visible(rail) && visible(pane) && visible(reader) === wide, 'Home pane visibility');
+  check(visible(rail) && visible(pane) && !find('.reader-pane'), 'Library opens without a reader pane');
   const homeWidth = pane.offsetWidth;
-  const readerLeft = reader.getBoundingClientRect().left;
-  check(!wide || (homeWidth === 300 && readerLeft === 352), 'Desktop home geometry');
+  const railWidth = rail.offsetWidth;
+  const compact = innerWidth < 640;
+  check(compact ? homeWidth === innerWidth : homeWidth + railWidth === innerWidth,
+        'The collection fills the area beside or below the navigation');
+  check(visible(libraryLink.querySelector('span')) !== compact, 'Navigation labels collapse on narrow windows');
+  check(getComputedStyle(find('.collection-header h1')).fontFamily.includes('Inter'), 'Collection chrome uses Inter');
   listState = 'empty';
   button('Retry').click();
   await wait(() => button('Add your first article'));
@@ -207,14 +241,26 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   selection.selectAllChildren(prose);
   const selectionColor = getComputedStyle(prose, '::selection').backgroundColor;
   const dark = document.documentElement.classList.contains('dark');
+  const background = element => getComputedStyle(element).backgroundColor;
+  check(background(rail) !== background(pane) && background(pane) === background(find('.reader-pane')),
+        'Collection and reader share a surface distinct from navigation');
+  check(background(libraryLink) === background(link(20)) && background(link(20)) !== background(pane),
+        'Current collection and article use the same distinct selection fill');
+  check(parseFloat(getComputedStyle(link(20).closest('ul')).rowGap) > 0 &&
+        getComputedStyle(link(20).closest('li')).borderBottomWidth === '0px',
+        'Library rows use spacing between entries');
+  check(getComputedStyle(find('.reader-toolbar')).borderBottomWidth === '1px' &&
+        getComputedStyle(articleHeader).borderBottomWidth === '0px', 'Only the toolbar has a divider');
   check(selection.toString().trim() === paragraph.trim(), 'Article paragraph is selected');
   check(selectionColor === (dark ? 'rgb(52, 94, 148)' : 'rgb(181, 214, 255)'),
         'Article selection uses its theme blue');
   selection.removeAllRanges();
   await frame();
   const anchor = find('[data-text-block="1"] a');
+  const readerScroll = find('.reader-scroll');
+  const hasOutline = element => getComputedStyle(element).outlineStyle !== 'none';
   anchor.scrollIntoView({block:'center'});
-  find('.reader-scroll').focus({preventScroll:true});
+  readerScroll.focus({preventScroll:true});
   await frame();
   selection.setBaseAndExtent(find('[data-text-block="2"]').firstChild, 1, anchor.firstChild, 0);
   await wait(() => button('Highlight') && !button('Highlight').disabled);
@@ -227,8 +273,8 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   window.webkit.messageHandlers.key.postMessage('Return');
   await wait(() => find('article a mark') && !button('Highlight'));
   check(find('article a mark').textContent === 'repeat', 'Marked link keeps its text');
-  close().click();
-  await wait(() => !close());
+  back().click();
+  await wait(() => !back());
   link(20).click();
   await wait(() => find('article a mark'));
   const mark = find('article mark');
@@ -253,7 +299,9 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
 
   button('Highlights').click();
   await wait(() => find('.highlight-panel'));
-  check(!visible(pane) && !visible(rail), 'Highlights panel tucks away library');
+  check(!visible(pane) && !visible(rail), 'Highlights belong to the standalone reader');
+  check(getComputedStyle(find('.highlight-panel')).position === (wide ? 'static' : 'absolute'),
+        'Highlights use a right sidebar on wide windows and an overlay on narrow ones');
   find('.highlight-quote').click();
   check(document.activeElement.matches('mark'), 'Jump focuses marked text');
   if (!wide) {
@@ -281,39 +329,81 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   const scroll = find('.reader-scroll');
   check(libraryLink.getAttribute('aria-current') === 'location' && link(20).getAttribute('aria-current') === 'page',
         'Library and selected article are both current');
-  check(getComputedStyle(libraryLink).backgroundColor !== getComputedStyle(rail).backgroundColor,
-        'Current library icon stands out from the rail');
-  check(find('.reader-pane') === reader && find('.library-pane') === pane, 'Stable workspace panes');
-  check(visible(pane) === wide, 'Responsive list visibility');
-  check(!wide || (pane.offsetWidth === homeWidth && reader.getBoundingClientRect().left === readerLeft), 'Opening preserves pane widths');
+  check(find('.reader-pane').offsetWidth === innerWidth && !visible(pane) && !visible(rail),
+        'The reader takes the full window at every width');
   check(scroll.scrollWidth === scroll.clientWidth, 'Wide code contained within article');
+  if (wide) {
+    const passage = find('[data-text-block="10"]');
+    const atPassage = () => {
+      const top = scroll.getBoundingClientRect().top;
+      const box = passage.getBoundingClientRect();
+      return box.top < top && box.bottom > top;
+    };
+    scroll.scrollTop += passage.getBoundingClientRect().top - scroll.getBoundingClientRect().top + 8;
+    await frame();
+    check(atPassage(), 'The test passage is at the top of the reader');
+    button('Highlights').click();
+    await wait(() => find('.highlight-panel'));
+    check(atPassage(), 'Opening the Highlights sidebar keeps the same passage in view');
+    find('[aria-label="Close highlights"]').click();
+    await wait(() => !find('.highlight-panel'));
+    check(atPassage(), 'Closing the Highlights sidebar keeps the same passage in view');
+  }
+  const toolbarShell = () => find('.reader-toolbar-shell');
+  const progressBar = find('.reader-progress');
+  const checkProgressAboveToolbar = () => {
+    check(Math.abs(progressBar.getBoundingClientRect().top - toolbarShell().getBoundingClientRect().top) < 1 &&
+          Number(getComputedStyle(progressBar).zIndex) > Number(getComputedStyle(toolbarShell()).zIndex),
+          'Reading progress stays above the toolbar at the top of the viewport');
+  };
+  scroll.focus({preventScroll:true});
+  scroll.scrollTop = 0;
+  await frame();
+  await wait(() => toolbarShell().dataset.retracted === 'false');
+  checkProgressAboveToolbar();
   scroll.scrollTop = scroll.scrollHeight;
-  check(scroll.scrollTop > 0 && close().getBoundingClientRect().top >= 0, 'Navigation at article end');
+  await wait(() => toolbarShell().dataset.retracted === 'true');
+  check(scroll.scrollTop > 0 && toolbarShell().getBoundingClientRect().top >= 0, 'Toolbar stays at the top edge');
+  const isToolbarHidden = () => find('.reader-toolbar').getBoundingClientRect().bottom <= toolbarShell().getBoundingClientRect().top + 1;
+  if (matchMedia('(hover: hover)').matches) {
+    window.webkit.messageHandlers.motion.postMessage('100,100');
+    await wait(isToolbarHidden);
+    window.webkit.messageHandlers.motion.postMessage('100,3');
+    await wait(() => !isToolbarHidden());
+    checkProgressAboveToolbar();
+    window.webkit.messageHandlers.motion.postMessage('100,100');
+    await wait(isToolbarHidden);
+  }
+  back().focus();
+  await wait(() => !isToolbarHidden());
+  scroll.focus({preventScroll:true});
+  scroll.scrollTop -= 50;
+  await wait(() => toolbarShell().dataset.retracted === 'false' && !isToolbarHidden());
+  scroll.scrollTop = scroll.scrollHeight;
+  await wait(() => toolbarShell().dataset.retracted === 'true');
   if (wide) {
     const top = find('article pre').getBoundingClientRect().top;
-    const focus = find('.focus-toggle');
-    const toolbarGap = () => focus.getBoundingClientRect().left - close().getBoundingClientRect().right;
-    check(toolbarGap() >= 0 && toolbarGap() <= 8, 'Focus sits beside Close');
-    focus.dispatchEvent(new KeyboardEvent('keydown', {key:'F11', bubbles:true, cancelable:true}));
-    await wait(() => !visible(pane));
-    check(focus.title === 'Exit focus (F11)', 'Focus tooltip shows F11');
-    check(toolbarGap() >= 0 && toolbarGap() <= 8, 'Exit focus sits beside Close');
-    check(Math.abs(find('article pre').getBoundingClientRect().top - top) < 2, 'Passage retained');
-    check(!visible(rail) && !button('Show library'), 'Focus hides library controls');
-    focus.focus();
     const focusTheme = darkTheme();
     themeShortcut();
     await wait(() => darkTheme() !== focusTheme);
-    check(document.activeElement === focus && !visible(rail), 'Theme shortcut preserves reader focus mode');
+    check(document.activeElement === scroll && !visible(rail), 'Theme shortcut preserves reader focus');
     themeShortcut();
     await wait(() => darkTheme() === focusTheme);
     await openAddWithShortcut();
     window.webkit.messageHandlers.key.postMessage('Escape');
-    await wait(() => !urlField() && document.activeElement === focus);
-    check(!visible(pane) && location.pathname === '/read/20', 'Add article preserves reader focus mode');
-    window.webkit.messageHandlers.key.postMessage('F11');
+    await wait(() => !urlField() && document.activeElement === scroll);
+    check(!visible(pane) && location.pathname === '/read/20', 'Add article preserves the reader');
+    press('F11');
+    await wait(() => fullscreen);
+    getSelection().selectAllChildren(find('.reader-content p'));
+    press('Escape');
+    check(getSelection().isCollapsed && fullscreen, 'Escape clears selection before exiting fullscreen');
+    press('Escape');
+    await wait(() => !fullscreen);
+    check(location.pathname === '/read/20', 'Escape exits fullscreen and keeps the article open');
+    check(Math.abs(find('article pre').getBoundingClientRect().top - top) < 2, 'Toolbar visibility preserves the passage');
+    back().click();
     await wait(() => visible(pane));
-    check(Math.abs(find('article pre').getBoundingClientRect().top - top) < 2, 'Exit focus retains passage');
     link(21).click();
     await wait(() => find('article')?.textContent.includes('Legacy text'));
     check(!find('.reader-scroll').scrollTop && !button('Highlights'), 'Legacy article opens at its beginning');
@@ -327,16 +417,14 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
     check(find('.reader-page header').textContent.includes('A source subtitle.') &&
           find('.reader-page header').textContent.includes('Journal') &&
           !find('.reader-page header').textContent.includes('Saved '), 'Reader shows source subtitle, publisher, and publication date');
-    button('Focus').click();
-    await wait(() => !visible(pane));
     check(link(21).getAttribute('aria-current') === 'page', 'Selected row');
   }
   const selected = wide ? 21 : 20;
-  close().focus();
+  back().focus();
   window.webkit.messageHandlers.key.postMessage('Return');
   await wait(() => location.pathname === '/' && document.activeElement === link(selected));
-  check(visible(rail) && visible(pane) && visible(reader) === wide && !close(), 'Close clears reader');
-  check(pane.offsetWidth === homeWidth && reader.getBoundingClientRect().left === readerLeft, 'Close restores home geometry');
+  check(visible(rail) && visible(pane) && !find('.reader-pane'), 'Back returns to the standalone library');
+  check(pane.offsetWidth === homeWidth, 'Back restores collection geometry');
   const bounds = link(selected).getBoundingClientRect();
   check(bounds.top >= -1 && bounds.bottom <= innerHeight + 1, `Selected row visible in overview (${bounds.top}, ${bounds.bottom} of ${innerHeight}, list ${find('.library-scroll').scrollTop})`);
   history.back();
@@ -345,8 +433,8 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   await wait(() => location.pathname === '/' && !find('article'));
   link(24).click();
   await wait(() => find('.reader-page')?.textContent.includes('Article not found'));
-  close().click();
-  await wait(() => location.pathname === '/' && !close());
+  back().click();
+  await wait(() => location.pathname === '/' && !back());
 
   const readerActions = () => find('.reader-toolbar button[aria-haspopup="menu"]');
   const rowActions = id => link(id)?.parentElement.querySelector('button[aria-haspopup="menu"]');
@@ -361,7 +449,7 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   await wait(() => readerActions());
   check(!button('Highlights') && visible(readerActions()), 'Legacy reader has article actions');
   await openMenu(readerActions());
-  check(close().title === 'Close article (Esc)', 'Close tooltip shows Escape');
+  check(back().title === 'Back to Library', 'Back tooltip names the destination');
   check([...menu().querySelectorAll('kbd')].map(key => key.textContent).join(' ') === 'e #',
         'Article menu shows archive and delete keys');
   window.webkit.messageHandlers.key.postMessage('Down');
@@ -386,27 +474,18 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   libraryLink.click();
   await wait(() => link(21));
 
-  if (wide) {
-    link(20).click();
-    await wait(() => find('article pre'));
-    const currentScroll = find('.reader-scroll');
-    currentScroll.scrollTop = 400;
-    link(22).scrollIntoView({block:'center'});
-    await openMenu(rowActions(22));
-    choose('Archive');
-    await wait(() => !link(22));
-    check(location.pathname === '/read/20' && currentScroll === find('.reader-scroll') && currentScroll.scrollTop === 400,
-          'Moving another article leaves the reader in place');
-    close().click();
-    await wait(() => !close());
-    history.pushState(null, '', '/read/22');
-    window.dispatchEvent(new PopStateEvent('popstate'));
-    await wait(() => location.pathname === '/archive/read/22' && readerActions());
-    close().click();
-    await wait(() => location.pathname === '/archive' && !close());
-    libraryLink.click();
-    await wait(() => link(21));
-  }
+  link(22).scrollIntoView({block:'center'});
+  await openMenu(rowActions(22));
+  choose('Archive');
+  await wait(() => !link(22));
+  history.pushState(null, '', '/read/22');
+  window.dispatchEvent(new PopStateEvent('popstate'));
+  await wait(() => location.pathname === '/archive/read/22' && readerActions());
+  check(back().title === 'Back to Archive', 'Archived reader Back names Archive');
+  back().click();
+  await wait(() => location.pathname === '/archive' && document.activeElement === link(22));
+  libraryLink.click();
+  await wait(() => link(21));
 
   await openMenu(rowActions(21));
   choose('Delete');
@@ -428,7 +507,10 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   await wait(() => location.pathname === '/' && !link(21) && !find('dialog[open]'));
   await wait(() => document.activeElement === link(22) || document.activeElement === link(23));
 
-  find('.library-scroll').focus();
+  const libraryScroll = find('.library-scroll');
+  libraryScroll.focus();
+  check(document.activeElement === libraryScroll && !hasOutline(libraryScroll),
+        'The library scroll pane can take focus without a full-pane outline');
   press('k');
   check(document.activeElement === link(49), 'k enters the list at the last row');
   find('.library-scroll').focus();
@@ -438,8 +520,22 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   check(document.activeElement === link(0), 'k stops at the first row');
   press('j', {repeat:true});
   check(document.activeElement === link(1), 'Held j advances the focused row');
+  window.webkit.messageHandlers.key.postMessage('k');
+  await wait(() => document.activeElement === link(0));
+  window.webkit.messageHandlers.key.postMessage('j');
+  await wait(() => document.activeElement === link(1));
+  const focusColor = darkTheme() ? 'rgb(154, 156, 162)' : 'rgb(106, 108, 113)';
+  check(hasOutline(link(1)) && getComputedStyle(link(1)).outlineColor === focusColor,
+        'Focused library rows retain a neutral indicator');
+  window.webkit.messageHandlers.key.postMessage('Tab');
+  await wait(() => document.activeElement === rowActions(1));
+  check(hasOutline(rowActions(1)) && getComputedStyle(rowActions(1)).outlineColor === focusColor,
+        'Focused buttons use the same neutral indicator');
+  link(1).focus();
   press('?', {shiftKey:true});
   await wait(() => find('dialog[open]')?.textContent.includes('Keyboard shortcuts'));
+  check(find('dialog[open]').textContent.includes('Move between Contents or Highlights items'),
+        'Keyboard help describes sidebar navigation');
   check([...find('dialog[open]').querySelectorAll('kbd')].some(key => key.textContent === 'Ctrl+K'),
         'Keyboard help lists Ctrl+K');
   check([...find('dialog[open]').querySelectorAll('kbd')].some(key => key.textContent === 'Alt+Shift+D'),
@@ -458,10 +554,25 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   check(!urlField() && document.activeElement === link(1), 'Cancel returns to the row');
   press('Enter');
   await wait(() => location.pathname === '/read/1' && readerActions());
-  check(document.activeElement === close(), 'Opening with Enter moves focus into the reader');
+  const openedViewport = find('.reader-scroll');
+  check(document.activeElement === openedViewport, 'Opening with Enter focuses the article viewport');
+  const currentParagraph = () => find('.reader-content p[data-reader-current]');
+  const initialParagraph = currentParagraph();
+  check(initialParagraph, 'Opening a structured article marks a paragraph');
+  press('j');
+  check(currentParagraph() !== initialParagraph && document.activeElement === openedViewport,
+        'j changes the marked paragraph while the viewport keeps focus');
+  press('k');
+  check(currentParagraph() === initialParagraph, 'k returns to the previous paragraph');
+  press('h', {repeat:true});
+  check(!savedParagraphHighlight, 'Held h does not start a highlight request');
+  window.webkit.messageHandlers.key.postMessage('h');
+  await wait(() => initialParagraph.querySelector('mark[data-highlight-id="paragraph-mark"]'));
+  check(document.activeElement === openedViewport && getSelection().isCollapsed,
+        'Highlighting the paragraph keeps reader focus and avoids a text selection');
   await openAddWithShortcut();
   window.webkit.messageHandlers.key.postMessage('Escape');
-  await wait(() => !urlField() && document.activeElement === close());
+  await wait(() => !urlField() && document.activeElement === openedViewport);
   check(location.pathname === '/read/1', 'Escape dismisses Add article without closing the reader');
   getSelection().selectAllChildren(find('.reader-content p'));
   press('e');
@@ -526,8 +637,7 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   check(document.activeElement === link(3), 'j navigates search results');
   press('Enter');
   await wait(() => location.pathname === '/archive/read/3' && readerActions());
-  check(field().value === 'phrase' && visible(find('.library-pane')) === wide,
-        'Opening a result preserves the query and wide explorer');
+  check(field().value === 'phrase' && !visible(pane), 'Opening a result preserves the query offscreen');
   press('Escape');
   await wait(() => location.pathname === '/archive' && document.activeElement === link(3));
   press('e');
@@ -539,6 +649,11 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   await wait(() => find('.library-list [role="alert"]')?.textContent === 'Search failed');
   button('Retry').click();
   await wait(() => link(3));
+  link(3).click();
+  await wait(() => location.pathname === '/read/3' && readerActions());
+  press('/');
+  await wait(() => location.pathname === '/' && visible(pane) && document.activeElement === field());
+  check(field().value === 'retry', 'Search from the reader returns to the collection and restores the query');
   field().focus();
   press('Escape');
   await wait(() => !field());
@@ -551,6 +666,15 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
     link(id).click();
     await wait(() => find('.reader-page article') || find('article .reader-content'));
     const reading = find('.reader-scroll');
+    check(document.activeElement === reading, 'Structured and legacy articles open with viewport focus');
+    if (id === '7') {
+      const initial = currentParagraph();
+      check(initial, 'Legacy HTML paragraphs get a navigation indicator');
+      press('j');
+      check(currentParagraph() !== initial, 'Legacy HTML paragraphs support j navigation');
+      press('k');
+      check(currentParagraph() === initial, 'Legacy HTML paragraphs support k navigation');
+    }
     await document.fonts.ready;
     const anchor = find('[data-text-block="10"]');
     const position = id === '6' ? anchor.getBoundingClientRect().top - reading.getBoundingClientRect().top + 5 : 540;
@@ -587,19 +711,165 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
     reading.scrollTop += 1;
     await wait(() => progress() > previousProgress);
     check(progress() - previousProgress < 1, 'Progress updates between whole percentages');
-    close().click();
-    await wait(() => !close() && savedProgress.has(id));
+    back().click();
+    await wait(() => !back() && savedProgress.has(id));
     if (id === '6') check(savedProgress.get(id).blockId !== null, 'Structured progress has a block anchor');
     else check(savedProgress.get(id).blockId === null, 'Legacy progress uses the scroll fraction');
     link(id).click();
     await wait(() => Math.abs(find('.reader-scroll')?.scrollTop - (position + 1)) < 3);
     find('.reader-scroll').scrollTop = find('.reader-scroll').scrollHeight;
     await wait(() => progress() === 100);
-    close().click();
-    await wait(() => !close());
+    back().click();
+    await wait(() => !back());
   }
   link('8').click();
   await wait(() => progress() === 100);
+  check(press('[') && !button('Contents'), 'Legacy HTML has no Contents action');
+  back().click();
+  await wait(() => !back());
+  link(20).click();
+  await wait(() => find('.reader-content p'));
+  await document.fonts.ready;
+  const viewport = find('.reader-scroll');
+  check(press('[') && !button('Contents'), 'Headingless articles leave Contents unavailable');
+  check(document.activeElement === viewport, 'Clicking an article focuses the viewport after loading');
+  viewport.scrollTop = 0;
+  await wait(() => currentParagraph() === find('.reader-content p'));
+  const beforeDown = currentParagraph();
+  window.webkit.messageHandlers.key.postMessage('Down');
+  await wait(() => currentParagraph() !== beforeDown);
+  window.webkit.messageHandlers.key.postMessage('Up');
+  await wait(() => currentParagraph() === beforeDown);
+  check(find('.reader-content').querySelectorAll('p[data-reader-current]').length === 1 &&
+        getComputedStyle(currentParagraph(), '::before').width === '3px',
+        'Exactly one paragraph has a left-edge indicator');
+  check(document.activeElement === viewport && !hasOutline(viewport),
+        'Paragraph navigation keeps the viewport focused and outline-free');
+  const beforeForwardScroll = viewport.scrollTop;
+  const area = viewport.getBoundingClientRect();
+  const margin = Math.min(72, area.height * 0.12);
+  const forwardSafeTop = Math.max(area.top, toolbarShell().getBoundingClientRect().bottom) + margin;
+  const paragraphs = [...viewport.querySelectorAll('.reader-content p')];
+  while (paragraphs[paragraphs.indexOf(currentParagraph()) + 1].getBoundingClientRect().bottom <= area.bottom - margin) press('j');
+  press('j');
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    await wait(() => viewport.scrollTop > beforeForwardScroll &&
+      currentParagraph().getBoundingClientRect().top > forwardSafeTop + 2);
+  }
+  await wait(() => Math.abs(currentParagraph().getBoundingClientRect().top - forwardSafeTop) < 2);
+  for (let i = 0; i < 12; i++) press('j');
+  await wait(() => viewport.getBoundingClientRect().bottom - currentParagraph().getBoundingClientRect().bottom >= 40);
+  for (let i = 0; i < 6; i++) press('k');
+  check(currentParagraph().getBoundingClientRect().top - toolbarShell().getBoundingClientRect().bottom >= 40,
+        'Reverse navigation leaves room below the toolbar');
+  const beforePageScroll = viewport.scrollTop;
+  window.webkit.messageHandlers.key.postMessage('space');
+  await wait(() => viewport.scrollTop > beforePageScroll + viewport.clientHeight / 2 &&
+    currentParagraph().getBoundingClientRect().top > viewport.getBoundingClientRect().top + 40 &&
+    currentParagraph().getBoundingClientRect().top < viewport.getBoundingClientRect().bottom - 40);
+  window.webkit.messageHandlers.key.postMessage('Escape');
+  await wait(() => !back() && document.activeElement === link(20));
+  link(19).click();
+  await wait(() => button('Contents'));
+  check(!find('.contents-panel'), 'Contents starts closed');
+  press('[');
+  await wait(() => find('.contents-panel'));
+  const entries = find('.contents-panel').querySelectorAll('.contents-link');
+  check(entries.length === 2 && [...entries].every(entry => entry.textContent === 'Setup'),
+        'Contents lists duplicate and nested headings in document order');
+  check(entries[0].parentElement.style.paddingInlineStart !== entries[1].parentElement.style.paddingInlineStart,
+        'Nested heading levels are indented');
+  check(document.activeElement === entries[0], 'Contents opens on its first heading');
+  press('k');
+  check(document.activeElement === entries[0], 'Sidebar navigation stops at the first item');
+  press('j');
+  check(document.activeElement === entries[1], 'j moves to the next heading');
+  press('ArrowUp');
+  check(document.activeElement === entries[0], 'Up moves to the previous heading');
+  window.webkit.messageHandlers.key.postMessage('Down');
+  await wait(() => document.activeElement === entries[1]);
+  window.webkit.messageHandlers.key.postMessage('Return');
+  await wait(() => document.activeElement.matches('h3') && document.activeElement.querySelector('[data-text-block="end"]'));
+  check(Boolean(find('.contents-panel')) === wide, 'Jump dismisses Contents only in overlay mode');
+  if (!wide) {
+    press('[');
+    await wait(() => find('.contents-panel'));
+  }
+  press(']');
+  await wait(() => find('.highlight-panel'));
+  check(document.activeElement === find('[aria-label="Close highlights"]'),
+        'An unloaded sidebar focuses its close button');
+  await wait(() => resolveSidebarHighlights);
+  resolveSidebarHighlights([
+    {id:'first-quote', selectedText:'First highlight', spans:[{blockId:'start', start:0, end:2}]},
+    {id:'broken-quote', selectedText:'Unavailable highlight', spans:[]},
+    {id:'last-quote', selectedText:'Last highlight', spans:[{blockId:'end', start:0, end:2}]}
+  ]);
+  await wait(() => document.activeElement === button('First highlight'));
+  press('ArrowDown');
+  check(document.activeElement === button('Last highlight'), 'Down skips unavailable highlights and row actions');
+  press('j');
+  check(document.activeElement === button('Last highlight'), 'Sidebar navigation stops at the last item');
+  press('k');
+  check(document.activeElement === button('First highlight'), 'k moves to the previous available highlight');
+  const both = innerWidth >= 1200;
+  check(Boolean(find('.contents-panel')) === both, 'Only wide windows dock both sidebars');
+  if (both) {
+    find('.contents-link').focus();
+    press('Escape');
+    await wait(() => !find('.contents-panel'));
+    check(find('.highlight-panel'), 'Escape dismisses the sidebar containing focus first');
+    press('[');
+    await wait(() => find('.contents-panel'));
+    find('.reader-scroll').focus();
+    press('Escape');
+    await wait(() => !find('.contents-panel'));
+    check(find('.highlight-panel'), 'Escape dismisses the last opened sidebar from the article');
+  }
+  press(']');
+  await wait(() => !find('.highlight-panel'));
+  press('[');
+  await wait(() => find('.contents-panel'));
+  press('[');
+  await wait(() => !find('.contents-panel') && document.activeElement === find('.reader-scroll'));
+  find('.reader-scroll').scrollTop = 0;
+  await frame();
+  await wait(() => toolbarShell().dataset.retracted === 'false');
+  find('.reader-scroll').scrollTop = 80;
+  await wait(() => toolbarShell().dataset.retracted === 'true');
+  const contentsTool = button('Contents');
+  contentsTool.focus();
+  await wait(() => !isToolbarHidden());
+  contentsTool.click();
+  await wait(() => find('.contents-panel')?.contains(document.activeElement));
+  press('[');
+  await wait(() => !find('.contents-panel') && document.activeElement === find('.reader-scroll'));
+  if (matchMedia('(hover: hover)').matches) await wait(isToolbarHidden);
+  press('F11');
+  await wait(() => fullscreen);
+  press('[');
+  await wait(() => find('.contents-panel')?.contains(document.activeElement));
+  press(']');
+  await wait(() => find('.highlight-panel')?.contains(document.activeElement));
+  press('Escape');
+  await wait(() => !find('.highlight-panel') && document.activeElement === find('.reader-scroll'));
+  if (both) {
+    press('Escape');
+    await wait(() => !find('.contents-panel') && document.activeElement === find('.reader-scroll'));
+  }
+  check(fullscreen, 'Escape dismisses sidebars before leaving fullscreen');
+  press(']');
+  await wait(() => find('.highlight-panel')?.contains(document.activeElement));
+  press(']');
+  await wait(() => !find('.highlight-panel') && document.activeElement === find('.reader-scroll'));
+  press('Escape');
+  await wait(() => !fullscreen);
+  press('Escape');
+  await wait(() => !back() && document.activeElement === link(19));
+  history.pushState(null, '', '/library');
+  window.dispatchEvent(new PopStateEvent('popstate'));
+  await wait(() => visible(pane) && !find('.reader-pane'));
+  check(find('.collection-header h1').textContent === 'Library', 'The Library is also available at /library');
   return innerWidth + 'px passed';
 })().then(value => window.webkit.messageHandlers.result.postMessage(value),
           err => window.webkit.messageHandlers.result.postMessage(String(err)));
@@ -637,10 +907,26 @@ def run(url, width):
 
     manager.register_script_message_handler("key")
     manager.connect("script-message-received::key", send_key)
+    def move_pointer(_, message):
+        x, y = map(int, message.get_js_value().to_string().split(','))
+        event = Gdk.Event.new(Gdk.EventType.MOTION_NOTIFY)
+        event.motion.window = view.get_window()
+        event.motion.x = x
+        event.motion.y = y
+        event.set_device(view.get_display().get_default_seat().get_pointer())
+        view.event(event)
+
+    manager.register_script_message_handler("motion")
+    manager.connect("script-message-received::motion", move_pointer)
     window = Gtk.OffscreenWindow()
     window.set_default_size(width, 760)
     window.add(view)
     window.show_all()
+    view.grab_focus()
+    focus = Gdk.Event.new(Gdk.EventType.FOCUS_CHANGE)
+    focus.focus_change.window = view.get_window()
+    focus.focus_change.in_ = True
+    view.send_focus_change(focus)
     view.load_uri(url if width in (960, 390) else url + 'read/20')
     deadline = GLib.timeout_add_seconds(12, lambda: Gtk.main_quit())
     Gtk.main()
@@ -655,4 +941,4 @@ if __name__ == "__main__":
     with HTTPServer(("127.0.0.1", 0), Assets) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         url = f"http://127.0.0.1:{server.server_port}/"
-        sys.exit(0 if all(run(url, width) for width in (1100, 960, 959, 390)) else 1)
+        sys.exit(0 if all(run(url, width) for width in (1280, 1100, 960, 959, 390)) else 1)

@@ -3,11 +3,16 @@ import { useLayoutEffect, useRef } from "react";
 const shortcuts = [
   ["Ctrl+K", "Add article"],
   ["j / k", "Next or previous article in the list"],
+  ["j / k or ↑ / ↓", "Move between Contents or Highlights items"],
+  ["j / k or ↑ / ↓", "Move between paragraphs in the reader"],
+  ["h", "Highlight the current paragraph"],
   ["Enter", "Open the focused article"],
   ["e", "Archive or move to Library"],
   ["#", "Delete with confirmation"],
-  ["F11", "Toggle reader focus mode on wide windows"],
-  ["Escape", "Dismiss the active control or close the reader"],
+  ["[", "Toggle article contents"],
+  ["]", "Toggle highlights"],
+  ["F11", "Toggle fullscreen"],
+  ["Escape", "Dismiss the current layer"],
   ["/", "Search saved articles"],
   ["Alt+Shift+D", "Toggle light and dark mode"],
   ["?", "Show keyboard shortcuts"],
@@ -23,7 +28,7 @@ export function KeyboardHelp({ onClose }: { onClose: () => void }) {
   return (
     <dialog ref={dialog} className="delete-article-dialog" aria-labelledby="keyboard-help-title"
       onCancel={event => { event.preventDefault(); onClose(); }}>
-      <h2 id="keyboard-help-title" className="font-serif text-xl">Keyboard shortcuts</h2>
+      <h2 id="keyboard-help-title" className="text-xl font-semibold">Keyboard shortcuts</h2>
       <dl className="mt-4 grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-2 text-sm">
         {shortcuts.map(([key, description]) => (
           <div key={key} className="contents">

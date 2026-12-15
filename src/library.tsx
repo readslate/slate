@@ -7,6 +7,7 @@ import { AddArticleDialog } from "@/components/add-article-dialog";
 import { Icon, Sidebar } from "@/components/sidebar";
 import { appApi, errorMessage, type ArticleListItem } from "@/lib/api";
 import { useArticleSearch } from "@/lib/use-article-search";
+import { changeFullscreen } from "@/lib/fullscreen";
 import { Outlet, useMatch, useNavigate } from "react-router-dom";
 
 export default function Workspace() {
@@ -25,7 +26,6 @@ export default function Workspace() {
   const search = useArticleSearch(searchOpen);
   const searchInput = useRef<HTMLInputElement>(null);
   const focusSearch = useRef(false);
-  const [searchFocusRequest, setSearchFocusRequest] = useState(0);
 
   const load = useCallback(async (isArchived: boolean) => {
     const request = ++lastRequest.current;
@@ -44,33 +44,27 @@ export default function Workspace() {
     return () => { lastRequest.current++; };
   }, [archived, load]);
 
-  const [focus, setFocus] = useState(false);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const [deleteTarget, setDeleteTarget] = useState<ActionArticle & { trigger: HTMLElement }>();
   const [deleteError, setDeleteError] = useState("");
   const returnFocus = useRef<HTMLElement>(null);
-  const [focusAfterAction, setFocusAfterAction] = useState<{ home: string; index: number; id: string }>();
+  const [focusAfterAction, setFocusAfterAction] = useState<{ home: string; index: number }>();
   const library = useRef<HTMLElement>(null);
   const reader = useRef<HTMLElement>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [shortcutError, setShortcutError] = useState("");
-  const keyboardOpen = useRef<string | undefined>(undefined);
   const navigate = useNavigate();
-  const closeButton = useRef<HTMLButtonElement>(null);
-  const focusButton = useRef<HTMLButtonElement>(null);
   const themeButton = useRef<HTMLButtonElement>(null);
   const lastArticle = useRef<string | undefined>(undefined);
+  const restoreRow = useRef<string | undefined>(undefined);
   const currentView = useRef({ articleId, archived, home, articles });
-  const focused = Boolean(articleId && focus);
+  const windowShortcutPending = useRef(false);
 
   function openSearch() {
     focusSearch.current = true;
-    setSearchFocusRequest(request => request + 1);
-    setFocus(false);
     setSearchOpen(true);
-    reader.current?.querySelector<HTMLButtonElement>('[aria-label="Close highlights"]')?.click();
-    if (articleId && window.matchMedia("(width < 960px)").matches) navigate(home);
+    if (articleId) navigate(home);
     else if (searchInput.current?.getClientRects().length) {
       searchInput.current.focus();
       focusSearch.current = false;
@@ -89,27 +83,31 @@ export default function Workspace() {
 
   useLayoutEffect(() => {
     const previous = lastArticle.current;
-    const selected = articleId ?? previous;
-    const row = selected ? library.current?.querySelector<HTMLAnchorElement>(
-      `[data-article-id="${CSS.escape(selected)}"]`,
-    ) : null;
-    if (!articleId && previous) {
-      setFocus(false);
-      row?.focus({ preventScroll: true });
-    } else if (articleId && (keyboardOpen.current === articleId || (!previous && !library.current?.getClientRects().length))) {
-      keyboardOpen.current = undefined;
-      closeButton.current?.focus({ preventScroll: true });
-    }
-    if (row) row.scrollIntoView({ block: "nearest" });
     lastArticle.current = articleId;
-  }, [articleId, articles, focused]);
+    if (articleId && articleId !== previous) {
+      restoreRow.current = undefined;
+    } else if (!articleId && previous) {
+      restoreRow.current = focusSearch.current ? undefined : previous;
+    }
+  }, [articleId]);
+
+  useLayoutEffect(() => {
+    if (!restoreRow.current || (searchOpen ? search.loading : !articles)) return;
+    const row = library.current?.querySelector<HTMLAnchorElement>(
+      `[data-article-id="${CSS.escape(restoreRow.current)}"]`,
+    );
+    const target = row ?? library.current?.querySelector<HTMLElement>("h1");
+    target?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "nearest" });
+    restoreRow.current = undefined;
+  }, [articleId, articles, searchOpen, search.loading, search.items]);
 
   useLayoutEffect(() => {
     if (focusSearch.current && searchInput.current?.getClientRects().length) {
       searchInput.current.focus();
       focusSearch.current = false;
     }
-  }, [searchOpen, articleId, focused, searchFocusRequest]);
+  }, [searchOpen, articleId]);
 
   useLayoutEffect(() => {
     if (addOpen || deleteTarget || helpOpen || !returnFocus.current) return;
@@ -119,34 +117,19 @@ export default function Workspace() {
 
   useLayoutEffect(() => {
     if (!focusAfterAction) return;
-    if (focusAfterAction.home === home && articleId !== focusAfterAction.id) {
+    if (focusAfterAction.home === home && !articleId) {
+      restoreRow.current = undefined;
       const rows = library.current?.querySelectorAll<HTMLElement>("[data-article-id]");
       const next = rows?.[focusAfterAction.index] ?? rows?.[focusAfterAction.index - 1];
       if (next) {
         next.focus({ preventScroll: true });
         next.scrollIntoView({ block: "nearest" });
-      } else {
-        const heading = library.current?.querySelector("h1");
-        const target = heading?.getClientRects().length
-          ? heading
-          : library.current?.querySelector<HTMLElement>(".library-scroll");
-        target?.focus({ preventScroll: true });
-      }
+      } else library.current?.querySelector("h1")?.focus({ preventScroll: true });
       setFocusAfterAction(undefined);
     } else if (focusAfterAction.home !== home) {
       setFocusAfterAction(undefined);
     }
   }, [articleId, focusAfterAction, home]);
-
-  useEffect(() => {
-    if (!focus) return;
-    const narrow = window.matchMedia("(width < 960px)");
-    const exitOnNarrow = () => {
-      if (narrow.matches) setFocus(false);
-    };
-    narrow.addEventListener("change", exitOnNarrow);
-    return () => narrow.removeEventListener("change", exitOnNarrow);
-  }, [focus]);
 
   async function updateArticle(id: string, operation: () => Promise<void>, deleting = false) {
     if (pending.current) return;
@@ -164,7 +147,7 @@ export default function Workspace() {
           setList(current => current?.archived === view.archived
             ? { ...current, articles: current.articles.filter(article => article.id !== id) }
             : current);
-          if (!searchOpen || deleting) setFocusAfterAction({ home: view.home, index: Math.max(0, index), id });
+          if (!searchOpen || deleting) setFocusAfterAction({ home: view.home, index: Math.max(0, index) });
         }
       }
       if (view.articleId === id) navigate(view.home, { replace: true });
@@ -217,10 +200,36 @@ export default function Workspace() {
       }
       if (event.ctrlKey || event.altKey || event.metaKey) return;
       if (!(active instanceof HTMLElement)) return;
-      if (searchOpen && key === "Escape" && !event.repeat && library.current?.contains(active)) {
+      if (key === "Escape" || key === "F11") {
         event.preventDefault();
-        closeSearch();
-        document.querySelector<HTMLButtonElement>('[aria-label="Search articles"]')?.focus();
+        if (event.repeat) return;
+        if (key === "Escape") {
+          const sidebar = active.closest("[data-reader-sidebar]") ??
+            reader.current?.querySelector('[data-reader-sidebar][data-latest="true"]');
+          const closeSidebar = sidebar?.querySelector<HTMLButtonElement>("[data-sidebar-close]");
+          const selection = window.getSelection();
+          if (closeSidebar) {
+            closeSidebar.click();
+            return;
+          }
+          if (selection && !selection.isCollapsed) {
+            selection.removeAllRanges();
+            return;
+          }
+          if (searchOpen && !articleId && library.current?.contains(active)) {
+            closeSearch();
+            document.querySelector<HTMLButtonElement>('[aria-label="Search articles"]')?.focus();
+            return;
+          }
+        }
+        if (windowShortcutPending.current) return;
+        windowShortcutPending.current = true;
+        void changeFullscreen(key === "F11").then(handled => {
+          if (!handled && key === "Escape" && articleId && currentView.current.articleId === articleId) {
+            navigate(home);
+          }
+        }).catch(error => setShortcutError(errorMessage(error)))
+          .finally(() => { windowShortcutPending.current = false; });
         return;
       }
       if (active.isContentEditable || active.closest("input, textarea, select, [role=textbox]")) return;
@@ -228,30 +237,18 @@ export default function Workspace() {
       const inList = library.current?.contains(active);
       const inReader = reader.current?.contains(active);
       const row = active.closest<HTMLAnchorElement>("[data-article-id]");
-
-      if (key === "F11" && focusButton.current?.getClientRects().length) {
-        event.preventDefault();
-        if (!event.repeat) {
-          setFocus(current => !current);
-          if (!inReader) focusButton.current.focus({ preventScroll: true });
-        }
-        return;
-      }
-
-      if (key === "Escape" && inReader && articleId) {
-        const closeHighlights = reader.current?.querySelector<HTMLButtonElement>('[aria-label="Close highlights"]');
-        if (closeHighlights) {
+      if ((key === "[" || key === "]") && !event.shiftKey) {
+        const sidebar = key === "[" ? "contents" : "highlights";
+        const toggle = reader.current?.querySelector<HTMLButtonElement>(`[data-sidebar-toggle="${sidebar}"]`);
+        if (toggle && !reader.current?.querySelector(".highlight-trash")) {
           event.preventDefault();
-          closeHighlights.click();
-        } else if (!event.repeat && window.getSelection()?.isCollapsed !== false) {
-          event.preventDefault();
-          navigate(home);
+          if (!event.repeat) toggle.click();
         }
         return;
       }
       if (window.getSelection()?.isCollapsed === false) return;
 
-      if ((key === "j" || key === "k") && (inList || !articleId) && library.current?.getClientRects().length) {
+      if ((key === "j" || key === "k") && !articleId && library.current) {
         const rows = Array.from(library.current.querySelectorAll<HTMLAnchorElement>("[data-article-id]"));
         const current = row ? rows.indexOf(row) : -1;
         const index = current < 0 ? (key === "j" ? 0 : rows.length - 1)
@@ -270,11 +267,7 @@ export default function Workspace() {
         openSearch();
       } else if (key === "Enter" && inList && row?.dataset.articleId) {
         event.preventDefault();
-        if (row.dataset.articleId === articleId) closeButton.current?.focus({ preventScroll: true });
-        else {
-          keyboardOpen.current = row.dataset.articleId;
-          row.click();
-        }
+        row.click();
       } else if (key === "?") {
         event.preventDefault();
         returnFocus.current = active;
@@ -316,18 +309,20 @@ export default function Workspace() {
   }
 
   return (
-    <div className="workspace" data-reading={Boolean(articleId)} data-focus={focused}>
+    <div className="workspace">
       <Sidebar onAddClick={openAddDialog} archived={archived} searching={searchOpen}
-        onSearch={openSearch} onCollection={closeSearch} themeButtonRef={themeButton} />
-      <section
+        onSearch={openSearch} onCollection={closeSearch} themeButtonRef={themeButton} hidden={Boolean(articleId)} />
+      <main
         ref={library}
         className="library-pane"
-        aria-label={searchOpen ? "Search" : collection}
+        aria-labelledby="collection-title"
+        hidden={Boolean(articleId)}
       >
-        {searchOpen ? (
-          <div className="border-b border-border p-2">
+        <header className="collection-header">
+          <h1 id="collection-title" tabIndex={-1}>{searchOpen ? "Search" : collection}</h1>
+          {searchOpen && (
             <input ref={searchInput} aria-label="Search saved articles" type="search" placeholder="Search articles…"
-              className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm focus:border-accent"
+              className="mt-4 w-full rounded-md border border-border bg-surface px-3 py-2 text-sm"
               value={search.query} onChange={event => search.setQuery(event.target.value)}
               onKeyDown={event => {
                 if (event.key === "Enter" && !event.nativeEvent.isComposing) {
@@ -335,12 +330,8 @@ export default function Workspace() {
                   library.current?.querySelector<HTMLAnchorElement>("[data-article-id]")?.focus();
                 }
               }} />
-          </div>
-        ) : (
-          <header className="library-heading">
-            <h1 tabIndex={-1}>{collection}</h1>
-          </header>
-        )}
+          )}
+        </header>
         <div className="library-scroll" tabIndex={-1}>
           <div className="library-list">
             {searchOpen ? (
@@ -351,7 +342,7 @@ export default function Workspace() {
                     <button className="toolbar-button" onClick={() => search.refresh()}>Retry</button>
                   </div>
                 ) : search.items.length ? (
-                  <ul className="divide-y divide-border" aria-label="Search results" aria-busy={search.loading}>
+                  <ul className="library-items" aria-label="Search results" aria-busy={search.loading}>
                     {search.items.map(item => (
                       <LibraryItem key={item.id} item={item} actions={articleActions(item.archived)} showArchive />
                     ))}
@@ -375,7 +366,7 @@ export default function Workspace() {
                 </button>
               </div>
             ) : articles.length > 0 ? (
-              <ul className="divide-y divide-border">
+              <ul className="library-items">
                 {articles.map((item) => (
                   <LibraryItem key={item.id} item={item} actions={actions} />
                 ))}
@@ -387,24 +378,17 @@ export default function Workspace() {
             )}
           </div>
         </div>
-      </section>
-      <main ref={reader} className="reader-pane" aria-label="Reader">
-        {articleId ? (
+      </main>
+      {articleId && (
+        <main ref={reader} className="reader-pane" aria-label="Reader">
           <Outlet context={{ actions, controls: <>
-            <button ref={closeButton} className="toolbar-button size-9" aria-label="Close article"
-              title="Close article (Esc)" aria-keyshortcuts="Escape" onClick={() => navigate(home)}>
-              <Icon name="close" />
-            </button>
-            <button ref={focusButton} className="toolbar-button focus-toggle" aria-pressed={focused}
-              title={focused ? "Exit focus (F11)" : "Focus (F11)"} aria-keyshortcuts="F11"
-              onClick={() => setFocus(current => !current)}>
-              <Icon name={focused ? "restore" : "focus"} /> {focused ? "Exit focus" : "Focus"}
+            <button className="toolbar-button size-9" aria-label={`Back to ${collection}`}
+              title={`Back to ${collection}`} onClick={() => navigate(home)}>
+              <Icon name="chevronLeft" />
             </button>
           </> }} />
-        ) : (
-          <p className="m-auto text-sm text-muted">Select an article to read.</p>
-        )}
-      </main>
+        </main>
+      )}
 
       {shortcutError && <p className="highlight-feedback" role="alert">{shortcutError}</p>}
       {helpOpen && <KeyboardHelp onClose={() => setHelpOpen(false)} />}
@@ -429,7 +413,7 @@ export default function Workspace() {
 function EmptyLibrary({ onAddClick }: { onAddClick: () => void }) {
   return (
     <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border px-8 py-20 text-center">
-      <h2 className="font-serif text-xl">Nothing here yet</h2>
+      <h2 className="text-xl font-semibold">Nothing here yet</h2>
       <p className="mt-2 max-w-sm text-sm text-muted">
         Save your first article and it will show up here, ready to read
         whenever you are.

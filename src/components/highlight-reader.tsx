@@ -1,14 +1,17 @@
+import { useListNavigation } from "@/lib/use-list-navigation";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { DocumentView } from "./document-view";
 import { Icon } from "./sidebar";
 import { appApi, errorMessage } from "@/lib/api";
 import type { ArticleDocument, Highlight } from "@/lib/article";
-import { selectedPassage, type Passage } from "@/lib/selection";
+import { paragraphHighlight, selectedPassage, type Passage } from "@/lib/selection";
 
 interface Props {
   articleId: string;
   document: ArticleDocument;
   panel: boolean;
+  contents: ReactNode;
+  highlightsLatest: boolean;
   closePanel: () => void;
   header: ReactNode;
   scrollRef: RefObject<HTMLDivElement | null>;
@@ -21,14 +24,14 @@ interface HighlightMenu {
   y: number;
 }
 
-export function HighlightReader({ articleId, document: article, panel, closePanel, header, scrollRef }: Props) {
+export function HighlightReader({ articleId, document: article, panel, contents, highlightsLatest, closePanel, header, scrollRef }: Props) {
   const body = useRef<HTMLDivElement>(null);
   const action = useRef<HTMLButtonElement>(null);
   const trash = useRef<HTMLButtonElement>(null);
-  const panelClose = useRef<HTMLButtonElement>(null);
   const [items, setItems] = useState<Highlight[]>([]);
   const lastLoad = useRef(0);
   const [loading, setLoading] = useState(true);
+  const navigation = useListNavigation(panel, loading);
   const [busy, setBusy] = useState(false);
   const [listError, setListError] = useState("");
   const [actionError, setActionError] = useState("");
@@ -142,18 +145,18 @@ export function HighlightReader({ articleId, document: article, panel, closePane
     }
   }, [actionError, busy, passage]);
 
-  useEffect(() => { if (panel) panelClose.current?.focus(); }, [panel]);
-
-  async function save() {
-    if (!passage || busy) return;
+  async function save(target: Pick<Passage, "start" | "end">, clearSelection: boolean) {
+    if (busy) return;
     setBusy(true);
     setActionError("");
     try {
-      const saved = await appApi.createHighlight(articleId, passage.start, passage.end);
+      const saved = await appApi.createHighlight(articleId, target.start, target.end);
       if (!body.current) return;
       setItems(current => [...current.filter(h => h.id !== saved.id), saved]);
-      window.getSelection()?.removeAllRanges();
-      setPassage(null);
+      if (clearSelection) {
+        window.getSelection()?.removeAllRanges();
+        setPassage(null);
+      }
       await reload();
     } catch (err) {
       if (!body.current) return;
@@ -207,7 +210,20 @@ export function HighlightReader({ articleId, document: article, panel, closePane
 
   return (
     <div className="highlight-layout">
-      <div ref={scrollRef} className="reader-scroll" tabIndex={0} role="region" aria-label="Article">
+      {contents}
+      <div ref={scrollRef} className="reader-scroll" tabIndex={0} role="region" aria-label="Article"
+        onKeyDown={event => {
+          if (event.key !== "h" || event.target !== event.currentTarget || event.defaultPrevented ||
+              event.repeat || event.nativeEvent.isComposing || event.altKey || event.ctrlKey ||
+              event.metaKey || event.shiftKey || menu ||
+              window.getSelection()?.isCollapsed === false ||
+              document.querySelector(':popover-open, [role="dialog"][aria-modal="true"], dialog[open]')) return;
+          const block = body.current?.querySelector<HTMLElement>("p[data-reader-current] > [data-text-block]");
+          const target = block && paragraphHighlight(block);
+          if (!target) return;
+          event.preventDefault();
+          void save(target, false);
+        }}>
         <article className="reader-page">
           {header}
           <div ref={body} onContextMenu={openHighlightMenu}>
@@ -216,7 +232,7 @@ export function HighlightReader({ articleId, document: article, panel, closePane
         </article>
         {passage && (
           <button ref={action} className="highlight-action" disabled={busy || loading}
-            onMouseDown={event => event.preventDefault()} onClick={save}>
+            onMouseDown={event => event.preventDefault()} onClick={() => void save(passage, true)}>
             {busy ? "Saving…" : "Highlight"}
           </button>
         )}
@@ -234,12 +250,12 @@ export function HighlightReader({ articleId, document: article, panel, closePane
         {actionError && <p className="highlight-feedback" role="alert">{actionError}</p>}
       </div>
       {panel && (
-        <aside className="highlight-panel" aria-label="Article highlights"
-          onKeyDown={event => { if (event.key === "Escape") closePanel(); }}>
-          <header className="library-heading">
+        <aside ref={navigation.listRef} onKeyDown={navigation.onKeyDown} className="highlight-panel" aria-label="Article highlights"
+          data-reader-sidebar="highlights" data-latest={highlightsLatest}>
+          <header className="highlight-heading">
             <h2>Highlights</h2>
-            <button ref={panelClose} className="toolbar-button ml-auto" onClick={closePanel}
-              aria-label="Close highlights">×</button>
+            <button ref={navigation.fallbackRef} className="toolbar-button ml-auto" onClick={closePanel}
+              aria-label="Close highlights" data-sidebar-close>×</button>
           </header>
           <div className="overflow-y-auto p-4">
             {listError ? (
@@ -249,7 +265,7 @@ export function HighlightReader({ articleId, document: article, panel, closePane
             <ul className="divide-y divide-border">
               {items.map(item => (
                 <li key={item.id} className="py-3">
-                  <button className="highlight-quote" disabled={!item.spans.length}
+                  <button data-list-item className="highlight-quote" disabled={!item.spans.length}
                     onClick={() => jump(item.id)}>{item.selectedText}</button>
                   {!item.spans.length && <p>Passage unavailable</p>}
                   <button className="toolbar-button" disabled={busy || loading} onClick={() => remove(item.id)}>
