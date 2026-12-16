@@ -7,13 +7,13 @@
 
 A local-first, distraction-free read-it-later app.
 
-Slate is designed around a simple idea: save technical articles from the web and read them later in a clean, consistent reading environment without the clutter of the original website.
+Slate is designed around a simple idea: save articles from the web and read them later in a clean, consistent reading environment without the clutter of the original website.
 
 > Early development, things are still rough and the extraction pipeline is actively being improved.
 
 ## Why Slate?
 
-Reading technical articles on the web often means dealing with:
+Reading articles on the web often means dealing with:
 
 - ads and newsletter popups
 - navigation and unrelated content
