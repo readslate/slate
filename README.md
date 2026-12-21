@@ -64,3 +64,8 @@ pnpm exec tauri android run
 Initialize the Android project once per checkout when `src-tauri/gen/android` is absent. For live reload use `pnpm exec tauri android dev`. To produce a standalone debug APK use `pnpm exec tauri android build --debug --apk`.
 
 To test the bundled app, save an article by URL, open it, force-stop Slate, enable airplane mode, and reopen the article. The phone starts with its own empty library.
+
+## License
+
+Slate is licensed under the [Mozilla Public License 2.0](LICENSE).
+Third-party dependencies and bundled fonts remain under their own licenses.
