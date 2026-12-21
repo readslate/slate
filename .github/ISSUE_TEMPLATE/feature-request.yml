@@ -1,0 +1,44 @@
+name: Feature request
+description: Suggest an improvement or a new capability.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+    - type: markdown
+      attributes:
+          value: |
+              Have an idea for Slate? We'd love to hear it.
+              Please explain the problem before proposing a solution.
+
+    - type: textarea
+      id: problem
+      attributes:
+          label: What problem are you trying to solve?
+          description: Describe the situation or limitation you're experiencing.
+      validations:
+          required: true
+
+    - type: textarea
+      id: solution
+      attributes:
+          label: Proposed solution
+          description: How would you like Slate to address this?
+      validations:
+          required: true
+
+    - type: textarea
+      id: alternatives
+      attributes:
+          label: Alternatives considered
+          description: Have you considered any other approaches?
+      validations:
+          required: false
+
+    - type: textarea
+      id: context
+      attributes:
+          label: Additional context
+          description: |
+              Screenshots, examples, references or anything else
+              that helps explain the idea.
+      validations:
+          required: false

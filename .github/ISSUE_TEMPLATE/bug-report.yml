@@ -1,0 +1,71 @@
+name: Bug report
+description: Report something that isn't working as expected.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+    - type: markdown
+      attributes:
+          value: |
+              Thanks for reporting a bug!
+              Please provide enough information for us to reproduce it.
+
+    - type: input
+      id: version
+      attributes:
+          label: Slate version
+          description: Which version are you using?
+          placeholder: "0.1.0"
+      validations:
+          required: true
+
+    - type: dropdown
+      id: platform
+      attributes:
+          label: Platform
+          options:
+              - Linux
+              - Windows
+              - macOS
+              - Other
+      validations:
+          required: true
+
+    - type: textarea
+      id: description
+      attributes:
+          label: What happened?
+          description: Describe the bug clearly.
+          placeholder: Tell us what went wrong.
+      validations:
+          required: true
+
+    - type: textarea
+      id: reproduce
+      attributes:
+          label: Steps to reproduce
+          description: How can we reproduce this issue?
+          placeholder: |
+              1. Open Slate
+              2. Add an article
+              3. ...
+      validations:
+          required: true
+
+    - type: textarea
+      id: expected
+      attributes:
+          label: Expected behaviour
+          description: What did you expect to happen?
+      validations:
+          required: true
+
+    - type: textarea
+      id: logs
+      attributes:
+          label: Logs and additional context
+          description: |
+              Include relevant logs, screenshots or recordings.
+              Remove personal information, tokens and private data.
+          render: text
+      validations:
+          required: false
