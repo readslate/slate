@@ -14,7 +14,6 @@ interface Props {
   highlightsLatest: boolean;
   closePanel: () => void;
   header: ReactNode;
-  progress: ReactNode;
   toolbar: ReactNode;
   scrollRef: RefObject<HTMLDivElement | null>;
 }
@@ -26,7 +25,7 @@ interface HighlightMenu {
   y: number;
 }
 
-export function HighlightReader({ articleId, document: article, panel, contents, highlightsLatest, closePanel, header, progress, toolbar, scrollRef }: Props) {
+export function HighlightReader({ articleId, document: article, panel, contents, highlightsLatest, closePanel, header, toolbar, scrollRef }: Props) {
   const body = useRef<HTMLDivElement>(null);
   const action = useRef<HTMLButtonElement>(null);
   const trash = useRef<HTMLButtonElement>(null);
@@ -215,7 +214,6 @@ export function HighlightReader({ articleId, document: article, panel, contents,
       {contents}
       <div className="reader-main">
         {toolbar}
-        {progress}
         <div ref={scrollRef} className="reader-scroll" tabIndex={0} role="region" aria-label="Article"
           onKeyDown={event => {
             if (event.key !== "h" || event.target !== event.currentTarget || event.defaultPrevented ||

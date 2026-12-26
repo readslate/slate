@@ -732,11 +732,11 @@
   padding-bottom: 0;
 }
 .reader-progress {
-  position: relative;
-  z-index: 2;
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 4;
   pointer-events: none;
   height: 2px;
-  flex: none;
   background: var(--border);
 }
 .reader-progress-fill {

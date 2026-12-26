@@ -305,6 +305,14 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   check(!visible(pane) && !visible(rail), 'Highlights belong to the standalone reader');
   check(getComputedStyle(find('.highlight-panel')).position === (wide ? 'static' : 'absolute'),
         'Highlights use a right sidebar on wide windows and an overlay on narrow ones');
+  const openProgress = find('.reader-progress').getBoundingClientRect();
+  check(Math.abs(openProgress.left) < 1 && Math.abs(openProgress.right - innerWidth) < 1,
+        'Reading progress spans the full window with a sidebar open');
+  if (!wide) {
+    check(Number(getComputedStyle(find('.reader-progress')).zIndex) >
+          Number(getComputedStyle(find('.highlight-panel')).zIndex),
+          'Reading progress stays above overlay sidebars');
+  }
   const highlightPanelRect = find('.highlight-panel').getBoundingClientRect();
   check(Math.abs(highlightPanelRect.top) < 1 && Math.abs(highlightPanelRect.bottom - innerHeight) < 1,
         'Highlights panel spans the full reader height');
@@ -363,9 +371,12 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   const toolbarShell = () => find('.reader-toolbar-shell');
   const progressBar = find('.reader-progress');
   const checkProgressAboveToolbar = () => {
+    const rect = progressBar.getBoundingClientRect();
     check(Math.abs(progressBar.getBoundingClientRect().top - toolbarShell().getBoundingClientRect().top) < 1 &&
           Number(getComputedStyle(progressBar).zIndex) > Number(getComputedStyle(toolbarShell()).zIndex),
           'Reading progress stays above the toolbar at the top of the viewport');
+    check(Math.abs(rect.left) < 1 && Math.abs(rect.right - innerWidth) < 1,
+          'Reading progress spans the full reader width');
   };
   scroll.focus({preventScroll:true});
   scroll.scrollTop = 0;

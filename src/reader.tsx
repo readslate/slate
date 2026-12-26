@@ -210,10 +210,11 @@ function ReaderPage({ articleId }: { articleId: string }) {
 
   return (
     <div className="reader-layout" style={style}>
+      {progressBar}
       {article?.document ? (
         <HighlightReader scrollRef={scroll} articleId={articleId} document={article.document} panel={highlightsOpen} closePanel={() => closeSidebar("highlights")}
           highlightsLatest={sidebars[sidebars.length - 1] === "highlights"}
-          toolbar={toolbar} progress={progressBar}
+          toolbar={toolbar}
           contents={contentsOpen && (
             <aside ref={contentsNavigation.listRef} onKeyDown={contentsNavigation.onKeyDown} className="contents-panel" aria-label="Article contents" data-reader-sidebar="contents"
               data-latest={sidebars[sidebars.length - 1] === "contents"} tabIndex={-1}>
@@ -233,7 +234,6 @@ function ReaderPage({ articleId }: { articleId: string }) {
       ) : (
         <div className="reader-main">
           {toolbar}
-          {progressBar}
           <div ref={scroll} className="reader-scroll" tabIndex={0} role="region" aria-label="Article">
             {article ? (
               <article className="reader-page">
