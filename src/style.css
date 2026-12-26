@@ -349,8 +349,22 @@
   height: 100dvh;
   overflow: hidden;
   --collection-width: 48rem;
-  --highlight-width: 300px;
+  --highlight-width: 360px;
   --reader-toolbar-height: 48px;
+}
+.reader-layout {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.reader-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
 }
 .workspace > [hidden] {
   display: none;
@@ -438,7 +452,7 @@
 .workspace :is(input[type="search"], input[type="url"]):focus {
   border-color: var(--focus-ring);
 }
-.workspace :is(.collection-header h1, .library-scroll, .reader-scroll):focus {
+.workspace :is(.collection-header h1, .library-scroll, .reader-scroll, .contents-panel, .highlight-panel):focus {
   outline: none;
 }
 .library-pane,
@@ -541,15 +555,6 @@
   }
 }
 
-.highlight-layout {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  position: relative;
-}
-.highlight-layout .reader-scroll {
-  min-width: 0;
-}
 .contents-panel,
 .highlight-panel {
   display: flex;
@@ -560,9 +565,42 @@
   font: 400 0.875rem/1.5 var(--font-sans);
 }
 .contents-panel {
-  flex-basis: 220px;
+  flex-basis: 296px;
   border-left: 0;
   border-right: 1px solid var(--border);
+}
+.highlight-panel {
+  position: relative;
+}
+.sidebar-resizer {
+  position: absolute;
+  inset: 0 auto 0 -4px;
+  z-index: 2;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.sidebar-resizer::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 3px;
+  width: 2px;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+.sidebar-resizer:hover::after,
+.sidebar-resizer:focus-visible::after,
+.resizing-sidebar .sidebar-resizer::after {
+  opacity: 0.65;
+}
+.sidebar-resizer:focus-visible {
+  outline: none;
+}
+.resizing-sidebar,
+.resizing-sidebar * {
+  cursor: col-resize;
+  user-select: none;
 }
 .contents-link {
   width: 100%;
@@ -629,6 +667,9 @@
   }
   .contents-panel {
     inset: 0 auto 0 0;
+  }
+  .sidebar-resizer {
+    display: none;
   }
 }
 
@@ -727,11 +768,11 @@
   padding-bottom: 0;
 }
 .reader-progress {
-  position: relative;
-  z-index: 2;
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 4;
   pointer-events: none;
   height: 2px;
-  flex: none;
   background: var(--border);
 }
 .reader-progress-fill {

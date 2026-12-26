@@ -155,6 +155,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   const visible = element => !!element.getClientRects().length;
   const button = text => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === text);
   const back = () => find('.reader-toolbar button[aria-label^="Back to "]');
+  const sidebarToggle = name => find('[data-sidebar-toggle="' + name + '"]');
   const press = (key, options = {}) => (document.activeElement || document.body)
     .dispatchEvent(new KeyboardEvent('keydown', {key, bubbles:true, cancelable:true, ...options}));
   const addShortcut = (options = {}) => press('k', {ctrlKey:true, ...options});
@@ -297,19 +298,74 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   await wait(() => !find('.highlight-trash'));
   check(document.activeElement === mark, 'Escape returns focus to the mark');
 
-  button('Highlights').click();
+  const actionsButton = find('.reader-toolbar button[aria-haspopup="menu"]');
+  check(sidebarToggle('highlights') && actionsButton.closest('.article-actions').nextElementSibling === sidebarToggle('highlights'), 'Highlights toggle follows the article actions');
+  sidebarToggle('highlights').click();
   await wait(() => find('.highlight-panel'));
   check(!visible(pane) && !visible(rail), 'Highlights belong to the standalone reader');
-  check(getComputedStyle(find('.highlight-panel')).position === (wide ? 'static' : 'absolute'),
+  check(getComputedStyle(find('.highlight-panel')).position === (wide ? 'relative' : 'absolute'),
         'Highlights use a right sidebar on wide windows and an overlay on narrow ones');
+  const openProgress = find('.reader-progress').getBoundingClientRect();
+  check(Math.abs(openProgress.left) < 1 && Math.abs(openProgress.right - innerWidth) < 1,
+        'Reading progress spans the full window with a sidebar open');
+  if (!wide) {
+    check(Number(getComputedStyle(find('.reader-progress')).zIndex) >
+          Number(getComputedStyle(find('.highlight-panel')).zIndex),
+          'Reading progress stays above overlay sidebars');
+  }
+  const highlightPanelRect = find('.highlight-panel').getBoundingClientRect();
+  check(Math.abs(highlightPanelRect.top) < 1 && Math.abs(highlightPanelRect.bottom - innerHeight) < 1,
+        'Highlights panel spans the full reader height');
+  if (wide) {
+    check(find('.reader-toolbar-shell').getBoundingClientRect().right <= highlightPanelRect.left + 1 &&
+          find('.reader-main').getBoundingClientRect().right <= highlightPanelRect.left + 1,
+          'The top bar and article shrink beside the highlights sidebar');
+    const resizer = find('.sidebar-resizer');
+    const panelWidth = () => find('.highlight-panel').getBoundingClientRect().width;
+    check(resizer && resizer.getAttribute('role') === 'separator' &&
+          resizer.getAttribute('aria-valuemin') === '316' && resizer.getAttribute('aria-valuemax') === '542',
+          'Highlights sidebar exposes a bounded resize separator');
+    resizer.dispatchEvent(new MouseEvent('dblclick', {bubbles:true}));
+    await wait(() => Math.abs(panelWidth() - 360) < 1);
+    check(resizer.getAttribute('aria-valuenow') === '360', 'Double-click resets the highlights width');
+    resizer.focus();
+    press('ArrowRight');
+    await wait(() => Math.abs(panelWidth() - 344) < 1);
+    check(resizer.getAttribute('aria-valuenow') === '344', 'Arrow keys narrow the highlights sidebar');
+    press('ArrowLeft');
+    await wait(() => Math.abs(panelWidth() - 360) < 1);
+    const pointer = (type, x) => resizer.dispatchEvent(new PointerEvent(type, {
+      bubbles:true, cancelable:true, button:0, pointerId:1, pointerType:'mouse', clientX:x, clientY:120,
+    }));
+    pointer('pointerdown', 500);
+    pointer('pointermove', 100);
+    await wait(() => Math.abs(panelWidth() - 542) < 1);
+    pointer('pointerup', 100);
+    check(resizer.getAttribute('aria-valuenow') === '542', 'Dragging stops at the maximum highlights width');
+    pointer('pointerdown', 500);
+    pointer('pointermove', 602);
+    await wait(() => Math.abs(panelWidth() - 440) < 1);
+    pointer('pointerup', 602);
+    check(resizer.getAttribute('aria-valuenow') === '440', 'Dragging resizes the highlights sidebar');
+    check(localStorage.getItem('readerHighlightsWidth') === '440', 'Highlights width persists');
+    pointer('pointerdown', 500);
+    pointer('pointermove', 900);
+    await wait(() => Math.abs(panelWidth() - 316) < 1);
+    pointer('pointerup', 900);
+    check(resizer.getAttribute('aria-valuenow') === '316', 'Dragging stops at the minimum highlights width');
+    resizer.dispatchEvent(new MouseEvent('dblclick', {bubbles:true}));
+    await wait(() => Math.abs(panelWidth() - 360) < 1);
+  } else {
+    check(!visible(find('.sidebar-resizer')), 'Sidebar resizing is unavailable in overlay mode');
+  }
   find('.highlight-quote').click();
   check(document.activeElement.matches('mark'), 'Jump focuses marked text');
   if (!wide) {
     await wait(() => !find('.highlight-panel'));
-    button('Highlights').click();
+    sidebarToggle('highlights').click();
     await wait(() => find('.highlight-panel'));
   }
-  find('[aria-label="Close highlights"]').click();
+  sidebarToggle('highlights').click();
   await wait(() => !find('.highlight-panel'));
   const nextMark = find('[data-text-block="2"] mark');
   nextMark.scrollIntoView({block:'center'});
@@ -322,9 +378,9 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   check(find('mark') && find('.highlight-trash') === trash, 'Delete failure keeps the mark and allows retry');
   trash.click();
   await wait(() => !find('mark') && !find('.highlight-trash'));
-  button('Highlights').click();
+  sidebarToggle('highlights').click();
   await wait(() => find('.highlight-panel')?.textContent.includes('No highlights yet.'));
-  find('[aria-label="Close highlights"]').click();
+  sidebarToggle('highlights').click();
   await wait(() => !find('.highlight-panel'));
   const scroll = find('.reader-scroll');
   check(libraryLink.getAttribute('aria-current') === 'location' && link(20).getAttribute('aria-current') === 'page',
@@ -342,19 +398,31 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
     scroll.scrollTop += passage.getBoundingClientRect().top - scroll.getBoundingClientRect().top + 8;
     await frame();
     check(atPassage(), 'The test passage is at the top of the reader');
-    button('Highlights').click();
+    sidebarToggle('highlights').click();
     await wait(() => find('.highlight-panel'));
     check(atPassage(), 'Opening the Highlights sidebar keeps the same passage in view');
-    find('[aria-label="Close highlights"]').click();
+    const resizeHandle = find('.sidebar-resizer');
+    const passageWidth = find('.highlight-panel').getBoundingClientRect().width;
+    resizeHandle.focus();
+    press('ArrowLeft');
+    await wait(() => Math.abs(find('.highlight-panel').getBoundingClientRect().width - Math.min(542, passageWidth + 16)) < 1);
+    check(atPassage(), 'Resizing the Highlights sidebar keeps the same passage in view');
+    press('ArrowRight');
+    await wait(() => Math.abs(find('.highlight-panel').getBoundingClientRect().width - passageWidth) < 1);
+    check(atPassage(), 'Restoring the Highlights sidebar width keeps the same passage in view');
+    sidebarToggle('highlights').click();
     await wait(() => !find('.highlight-panel'));
     check(atPassage(), 'Closing the Highlights sidebar keeps the same passage in view');
   }
   const toolbarShell = () => find('.reader-toolbar-shell');
   const progressBar = find('.reader-progress');
   const checkProgressAboveToolbar = () => {
+    const rect = progressBar.getBoundingClientRect();
     check(Math.abs(progressBar.getBoundingClientRect().top - toolbarShell().getBoundingClientRect().top) < 1 &&
           Number(getComputedStyle(progressBar).zIndex) > Number(getComputedStyle(toolbarShell()).zIndex),
           'Reading progress stays above the toolbar at the top of the viewport');
+    check(Math.abs(rect.left) < 1 && Math.abs(rect.right - innerWidth) < 1,
+          'Reading progress spans the full reader width');
   };
   scroll.focus({preventScroll:true});
   scroll.scrollTop = 0;
@@ -406,7 +474,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
     await wait(() => visible(pane));
     link(21).click();
     await wait(() => find('article')?.textContent.includes('Legacy text'));
-    check(!find('.reader-scroll').scrollTop && !button('Highlights'), 'Legacy article opens at its beginning');
+    check(!find('.reader-scroll').scrollTop && !sidebarToggle('highlights'), 'Legacy article opens at its beginning');
     check(find('[data-html-reader-note]')?.textContent.includes('highlighting is unavailable'),
           'HTML fallback explains missing highlights');
     const fallbackText = find('.reader-content p');
@@ -447,7 +515,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   };
   link(21).click();
   await wait(() => readerActions());
-  check(!button('Highlights') && visible(readerActions()), 'Legacy reader has article actions');
+  check(!sidebarToggle('highlights') && visible(readerActions()), 'Legacy reader has article actions');
   await openMenu(readerActions());
   check(back().title === 'Back to Library', 'Back tooltip names the destination');
   check([...menu().querySelectorAll('kbd')].map(key => key.textContent).join(' ') === 'e #',
@@ -724,14 +792,14 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   }
   link('8').click();
   await wait(() => progress() === 100);
-  check(press('[') && !button('Contents'), 'Legacy HTML has no Contents action');
+  check(press('[') && !sidebarToggle('contents'), 'Legacy HTML has no Contents action');
   back().click();
   await wait(() => !back());
   link(20).click();
   await wait(() => find('.reader-content p'));
   await document.fonts.ready;
   const viewport = find('.reader-scroll');
-  check(press('[') && !button('Contents'), 'Headingless articles leave Contents unavailable');
+  check(press('[') && !sidebarToggle('contents'), 'Headingless articles leave Contents unavailable');
   check(document.activeElement === viewport, 'Clicking an article focuses the viewport after loading');
   viewport.scrollTop = 0;
   await wait(() => currentParagraph() === find('.reader-content p'));
@@ -770,10 +838,18 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   window.webkit.messageHandlers.key.postMessage('Escape');
   await wait(() => !back() && document.activeElement === link(20));
   link(19).click();
-  await wait(() => button('Contents'));
+  await wait(() => sidebarToggle('contents'));
+  check(back().nextElementSibling === sidebarToggle('contents'), 'Contents toggle follows the back button');
   check(!find('.contents-panel'), 'Contents starts closed');
   press('[');
   await wait(() => find('.contents-panel'));
+  const contentsPanelRect = find('.contents-panel').getBoundingClientRect();
+  check(Math.abs(contentsPanelRect.top) < 1 && Math.abs(contentsPanelRect.bottom - innerHeight) < 1,
+        'Contents panel spans the full reader height');
+  if (wide) {
+    check(contentsPanelRect.right <= find('.reader-toolbar-shell').getBoundingClientRect().left + 1,
+          'The top bar shrinks beside the contents sidebar');
+  }
   const entries = find('.contents-panel').querySelectorAll('.contents-link');
   check(entries.length === 2 && [...entries].every(entry => entry.textContent === 'Setup'),
         'Contents lists duplicate and nested headings in document order');
@@ -797,8 +873,8 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   }
   press(']');
   await wait(() => find('.highlight-panel'));
-  check(document.activeElement === find('[aria-label="Close highlights"]'),
-        'An unloaded sidebar focuses its close button');
+  check(document.activeElement === find('.highlight-panel'),
+        'An unloaded sidebar focuses the sidebar');
   await wait(() => resolveSidebarHighlights);
   resolveSidebarHighlights([
     {id:'first-quote', selectedText:'First highlight', spans:[{blockId:'start', start:0, end:2}]},
@@ -837,7 +913,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   await wait(() => toolbarShell().dataset.retracted === 'false');
   find('.reader-scroll').scrollTop = 80;
   await wait(() => toolbarShell().dataset.retracted === 'true');
-  const contentsTool = button('Contents');
+  const contentsTool = sidebarToggle('contents');
   contentsTool.focus();
   await wait(() => !isToolbarHidden());
   contentsTool.click();
