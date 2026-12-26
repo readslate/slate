@@ -565,7 +565,7 @@
   font: 400 0.875rem/1.5 var(--font-sans);
 }
 .contents-panel {
-  flex-basis: 220px;
+  flex-basis: 296px;
   border-left: 0;
   border-right: 1px solid var(--border);
 }
