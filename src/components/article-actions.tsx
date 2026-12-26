@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { errorMessage } from "@/lib/api";
-import { Icon } from "./sidebar";
+import { Icon } from "./icons";
 
 export type ActionArticle = { id: string; title: string };
 
@@ -85,7 +85,7 @@ export function ArticleActions({
         data-article-title={article.title}
         disabled={busy}
       >
-        <Icon name="more" />
+        <Icon name="ellipsis" />
       </button>
       <div
         ref={menu}

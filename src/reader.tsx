@@ -7,7 +7,7 @@ import { loadReadingArticle, useReadingProgress } from "@/lib/reading-progress";
 import { ArticleContent } from "@/components/article-content";
 import { ArticleActions, type ArticleActionHandlers } from "@/components/article-actions";
 import { HighlightReader } from "@/components/highlight-reader";
-import { Icon } from "@/components/sidebar";
+import { Icon } from "@/components/icons";
 import { errorMessage, type ArticleDTO } from "@/lib/api";
 import { articlePath, type DocumentBlock } from "@/lib/article";
 import { formatDate, formatReadTime } from "@/lib/format";
@@ -231,7 +231,7 @@ function ReaderPage({ articleId }: { articleId: string }) {
               data-sidebar-toggle="contents"
               onClick={() => toggleSidebar("contents")}
             >
-              <Icon name="sidebarLeft" />
+              <Icon name="panelLeft" />
             </button>
           )}
         </div>
@@ -252,7 +252,7 @@ function ReaderPage({ articleId }: { articleId: string }) {
                 data-sidebar-toggle="highlights"
                 onClick={() => toggleSidebar("highlights")}
               >
-                <Icon name="sidebarRight" />
+                <Icon name="panelRight" />
               </button>
             )}
           </div>

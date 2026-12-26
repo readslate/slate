@@ -12,7 +12,7 @@ import {
   type RefObject,
 } from "react";
 import { DocumentView } from "./document-view";
-import { Icon } from "./sidebar";
+import { Icon } from "./icons";
 import { appApi, errorMessage } from "@/lib/api";
 import type { ArticleDocument, Highlight } from "@/lib/article";
 import { highlightWidthBounds } from "@/lib/highlight-width";
