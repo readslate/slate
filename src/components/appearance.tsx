@@ -19,14 +19,10 @@ export function Appearance({
     popup.style.right =
       Math.max(
         8,
-        Math.min(
-          window.innerWidth - popup.offsetWidth - 8,
-          window.innerWidth - anchor.right,
-        ),
+        Math.min(window.innerWidth - popup.offsetWidth - 8, window.innerWidth - anchor.right),
       ) + "px";
     popup.style.top = anchor.bottom + 6 + "px";
-    popup.style.maxHeight =
-      Math.max(0, window.innerHeight - anchor.bottom - 14) + "px";
+    popup.style.maxHeight = Math.max(0, window.innerHeight - anchor.bottom - 14) + "px";
   }
 
   useEffect(() => {
@@ -51,6 +47,8 @@ export function Appearance({
       >
         Aa
       </button>
+      {/* Escape closes the dialog and restores focus to its trigger. */}
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
       <div
         id={id}
         ref={panel}
@@ -68,9 +66,7 @@ export function Appearance({
         onToggle={(event) => {
           if (event.newState === "open") {
             position();
-            panel.current
-              ?.querySelector("select")
-              ?.focus({ preventScroll: true });
+            panel.current?.querySelector("select")?.focus({ preventScroll: true });
           }
         }}
       >
@@ -80,10 +76,7 @@ export function Appearance({
         </header>
         <label>
           Article font
-          <select
-            value={value.font}
-            onChange={(e) => update({ font: e.target.value })}
-          >
+          <select value={value.font} onChange={(e) => update({ font: e.target.value })}>
             {Object.entries(families).map(([group, names]) => (
               <optgroup key={group} label={group}>
                 {names.map((name) => (
@@ -95,10 +88,7 @@ export function Appearance({
         </label>
         <label>
           Code font
-          <select
-            value={value.code}
-            onChange={(e) => update({ code: e.target.value })}
-          >
+          <select value={value.code} onChange={(e) => update({ code: e.target.value })}>
             {[defaults.code, ...families.Mono].map((name) => (
               <option key={name}>{name}</option>
             ))}

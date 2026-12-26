@@ -1,5 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { ArticleDTO, ArticleListItem, ArticleSearchResult, Endpoint, Highlight, ReadingProgress } from "./article";
+import type {
+  ArticleDTO,
+  ArticleListItem,
+  ArticleSearchResult,
+  Endpoint,
+  Highlight,
+  ReadingProgress,
+} from "./article";
 
 export type { ArticleDTO, ArticleListItem } from "./article";
 

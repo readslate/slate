@@ -8,12 +8,8 @@ export function ArticleContent({ html }: { html: string }) {
   const safeHTML = DOMPurify.sanitize(html, { USE_PROFILES: { html: true } });
 
   if (!safeHTML) {
-    return (
-      <p className="text-sm text-muted">No content was extracted for this article.</p>
-    );
+    return <p className="text-sm text-muted">No content was extracted for this article.</p>;
   }
 
-  return (
-    <div className="reader-content" dangerouslySetInnerHTML={{ __html: safeHTML }} />
-  );
+  return <div className="reader-content" dangerouslySetInnerHTML={{ __html: safeHTML }} />;
 }

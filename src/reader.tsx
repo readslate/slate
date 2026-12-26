@@ -11,7 +11,15 @@ import { Icon } from "@/components/sidebar";
 import { errorMessage, type ArticleDTO } from "@/lib/api";
 import { articlePath, type DocumentBlock } from "@/lib/article";
 import { formatDate, formatReadTime } from "@/lib/format";
-import { useEffect, useLayoutEffect, useMemo, useState, useRef, type CSSProperties, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  useRef,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { Navigate, useOutletContext, useParams } from "react-router-dom";
 
 // Reader view: loads a single article by id and renders its metadata plus the
@@ -25,12 +33,18 @@ export default function Reader() {
 type Sidebar = "contents" | "highlights";
 
 function collectHeadings(blocks: DocumentBlock[]): { id: string; level: number; label: string }[] {
-  return blocks.flatMap(block => {
+  return blocks.flatMap((block) => {
     const children = block.children ? collectHeadings(block.children) : [];
     if (block.type !== "heading") return children;
-    const label = (block.inlines?.length
-      ? block.inlines.map(inline => inline.type === "break" ? " " : inline.text ?? "").join("")
-      : block.text ?? "").replace(/\s+/g, " ").trim();
+    const label = (
+      block.inlines?.length
+        ? block.inlines
+            .map((inline) => (inline.type === "break" ? " " : (inline.text ?? "")))
+            .join("")
+        : (block.text ?? "")
+    )
+      .replace(/\s+/g, " ")
+      .trim();
     return label ? [{ id: block.id, level: block.level ?? 2, label }, ...children] : children;
   });
 }
@@ -67,21 +81,30 @@ function ReaderPage({ articleId }: { articleId: string }) {
       }
     }
 
-    loadArticle();
+    void loadArticle();
     return () => {
       cancelled = true;
     };
   }, [articleId]);
 
   const { controls, actions } = useOutletContext<{
-    controls: ReactNode; actions: ArticleActionHandlers;
+    controls: ReactNode;
+    actions: ArticleActionHandlers;
   }>();
   const visibleArticle = article?.archived === actions.archived ? article : null;
-  const headings = useMemo(() => collectHeadings(visibleArticle?.document?.blocks ?? []), [visibleArticle]);
-  const shallowestLevel = Math.min(...headings.map(heading => heading.level));
+  const headings = useMemo(
+    () => collectHeadings(visibleArticle?.document?.blocks ?? []),
+    [visibleArticle],
+  );
+  const shallowestLevel = Math.min(...headings.map((heading) => heading.level));
   const [type, setType] = useState(readTypography);
   const [highlightWidth, setHighlightWidth] = useState(readHighlightWidth);
-  const { percent: progress, beforeReflow } = useReadingProgress(visibleArticle, scroll, type, `${sidebars.join()}:${highlightWidth}`);
+  const { percent: progress, beforeReflow } = useReadingProgress(
+    visibleArticle,
+    scroll,
+    type,
+    `${sidebars.join()}:${highlightWidth}`,
+  );
   useParagraphNavigation(scroll, Boolean(visibleArticle));
   const contentsOpen = sidebars.includes("contents");
   const contentsNavigation = useListNavigation(contentsOpen);
@@ -108,7 +131,7 @@ function ReaderPage({ articleId }: { articleId: string }) {
 
   function closeSidebar(sidebar: Sidebar, restoreFocus = true) {
     if (window.matchMedia("(width >= 960px)").matches) beforeReflow.current();
-    setSidebars(sidebars.filter(open => open !== sidebar));
+    setSidebars(sidebars.filter((open) => open !== sidebar));
     if (restoreFocus) {
       scroll.current?.focus({ preventScroll: true });
     }
@@ -120,11 +143,14 @@ function ReaderPage({ articleId }: { articleId: string }) {
       return;
     }
     if (window.matchMedia("(width >= 960px)").matches) beforeReflow.current();
-    setSidebars(window.matchMedia("(width >= 1200px)").matches ? [...sidebars, sidebar] : [sidebar]);
+    setSidebars(
+      window.matchMedia("(width >= 1200px)").matches ? [...sidebars, sidebar] : [sidebar],
+    );
   }
 
   function jumpToHeading(id: string) {
-    const heading = scroll.current?.querySelector(`[data-text-block="${CSS.escape(id)}"]`)
+    const heading = scroll.current
+      ?.querySelector(`[data-text-block="${CSS.escape(id)}"]`)
       ?.closest<HTMLElement>("h1,h2,h3,h4,h5,h6");
     if (!heading) return;
     if (window.matchMedia("(width < 960px)").matches) closeSidebar("contents", false);
@@ -170,12 +196,19 @@ function ReaderPage({ articleId }: { articleId: string }) {
     saveHighlightWidth(width);
     setHighlightWidth(width);
   }
-  const fallback = families.Serif.includes(type.font) ? "serif" : families.Mono.includes(type.font) ? "monospace" : "sans-serif";
+  const fallback = families.Serif.includes(type.font)
+    ? "serif"
+    : families.Mono.includes(type.font)
+      ? "monospace"
+      : "sans-serif";
   const style = {
     "--reading-font": `"${type.font}", ${fallback}`,
-    "--reading-code": type.code === "System monospace" ? "var(--font-mono)" : `"${type.code}", monospace`,
-    "--reading-size": `${type.size}px`, "--reading-leading": type.leading,
-    "--reading-width": widths[type.width], "--reading-align": type.alignment === "Left" ? "left" : "justify",
+    "--reading-code":
+      type.code === "System monospace" ? "var(--font-mono)" : `"${type.code}", monospace`,
+    "--reading-size": `${type.size}px`,
+    "--reading-leading": type.leading,
+    "--reading-width": widths[type.width],
+    "--reading-align": type.alignment === "Left" ? "left" : "justify",
     "--highlight-width": `${highlightWidth}px`,
   } as CSSProperties;
 
@@ -189,9 +222,15 @@ function ReaderPage({ articleId }: { articleId: string }) {
         <div className="reader-navigation">
           {controls}
           {article && headings.length > 0 && (
-            <button className="toolbar-button size-8" aria-label="Contents" title="Contents ([)"
-              aria-expanded={contentsOpen} aria-keyshortcuts="["
-              data-sidebar-toggle="contents" onClick={() => toggleSidebar("contents")}>
+            <button
+              className="toolbar-button size-8"
+              aria-label="Contents"
+              title="Contents ([)"
+              aria-expanded={contentsOpen}
+              aria-keyshortcuts="["
+              data-sidebar-toggle="contents"
+              onClick={() => toggleSidebar("contents")}
+            >
               <Icon name="sidebarLeft" />
             </button>
           )}
@@ -199,11 +238,20 @@ function ReaderPage({ articleId }: { articleId: string }) {
         {article && (
           <div className="reader-tools ml-auto flex items-center gap-1">
             <Appearance value={type} change={changeTypography} />
-            <ArticleActions article={{ id: article.id, title: article.title || "Untitled" }} {...actions} />
+            <ArticleActions
+              article={{ id: article.id, title: article.title || "Untitled" }}
+              {...actions}
+            />
             {article.document && (
-              <button className="toolbar-button size-8" aria-label="Highlights" title="Highlights (])"
-                aria-expanded={highlightsOpen} aria-keyshortcuts="]"
-                data-sidebar-toggle="highlights" onClick={() => toggleSidebar("highlights")}>
+              <button
+                className="toolbar-button size-8"
+                aria-label="Highlights"
+                title="Highlights (])"
+                aria-expanded={highlightsOpen}
+                aria-keyshortcuts="]"
+                data-sidebar-toggle="highlights"
+                onClick={() => toggleSidebar("highlights")}
+              >
                 <Icon name="sidebarRight" />
               </button>
             )}
@@ -213,7 +261,12 @@ function ReaderPage({ articleId }: { articleId: string }) {
     </div>
   );
   const progressBar = article && (
-    <div className="reader-progress" role="progressbar" aria-label="Reading progress" aria-valuenow={progress}>
+    <div
+      className="reader-progress"
+      role="progressbar"
+      aria-label="Reading progress"
+      aria-valuenow={progress}
+    >
       <div className="reader-progress-fill" style={{ transform: `scaleX(${progress / 100})` }} />
     </div>
   );
@@ -222,41 +275,77 @@ function ReaderPage({ articleId }: { articleId: string }) {
     <div className="reader-layout" style={style}>
       {progressBar}
       {article?.document ? (
-        <HighlightReader scrollRef={scroll} articleId={articleId} document={article.document} panel={highlightsOpen} closePanel={() => closeSidebar("highlights")}
+        <HighlightReader
+          scrollRef={scroll}
+          articleId={articleId}
+          document={article.document}
+          panel={highlightsOpen}
+          closePanel={() => closeSidebar("highlights")}
           highlightsLatest={sidebars[sidebars.length - 1] === "highlights"}
           toolbar={toolbar}
-          width={highlightWidth} onWidthChange={changeHighlightWidth}
-          contents={contentsOpen && (
-            <aside ref={contentsNavigation.listRef} onKeyDown={contentsNavigation.onKeyDown} className="contents-panel" aria-label="Article contents" data-reader-sidebar="contents"
-              data-latest={sidebars[sidebars.length - 1] === "contents"} tabIndex={-1}>
-              <header className="highlight-heading">
-                <h2>Contents</h2>
-              </header>
-              <ol className="overflow-y-auto px-3 pb-3">
-                {headings.map(heading => (
-                  <li key={heading.id} style={{ paddingInlineStart: Math.max(0, heading.level - shallowestLevel) * 10 }}>
-                    <button data-list-item className="contents-link" onClick={() => jumpToHeading(heading.id)}>{heading.label}</button>
-                  </li>
-                ))}
-              </ol>
-            </aside>
-          )}
-          header={<ArticleHeader article={article} />} />
+          width={highlightWidth}
+          onWidthChange={changeHighlightWidth}
+          contents={
+            contentsOpen && (
+              // The panel receives focus and arrow keys as part of list navigation.
+              // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
+              <aside
+                ref={contentsNavigation.listRef}
+                onKeyDown={contentsNavigation.onKeyDown}
+                className="contents-panel"
+                aria-label="Article contents"
+                data-reader-sidebar="contents"
+                data-latest={sidebars[sidebars.length - 1] === "contents"}
+                tabIndex={-1}
+              >
+                <header className="highlight-heading">
+                  <h2>Contents</h2>
+                </header>
+                <ol className="overflow-y-auto px-3 pb-3">
+                  {headings.map((heading) => (
+                    <li
+                      key={heading.id}
+                      style={{
+                        paddingInlineStart: Math.max(0, heading.level - shallowestLevel) * 10,
+                      }}
+                    >
+                      <button
+                        data-list-item
+                        className="contents-link"
+                        onClick={() => jumpToHeading(heading.id)}
+                      >
+                        {heading.label}
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+              </aside>
+            )
+          }
+          header={<ArticleHeader article={article} />}
+        />
       ) : (
         <div className="reader-main">
           {toolbar}
-          <div ref={scroll} className="reader-scroll" tabIndex={0} role="region" aria-label="Article">
+          <div
+            ref={scroll}
+            className="reader-scroll"
+            tabIndex={0}
+            role="region"
+            aria-label="Article"
+          >
             {article ? (
               <article className="reader-page">
                 <ArticleHeader article={article} />
                 <p className="mt-4 font-sans text-sm text-muted" data-html-reader-note>
-                  This article is shown in HTML view. You can select and copy text, but highlighting is unavailable.
+                  This article is shown in HTML view. You can select and copy text, but highlighting
+                  is unavailable.
                 </p>
                 <ArticleContent html={article.contentHtml} />
               </article>
             ) : (
               <div className="reader-page text-sm text-muted">
-                {loading ? "Loading article…" : error ?? "Article not found."}
+                {loading ? "Loading article…" : (error ?? "Article not found.")}
               </div>
             )}
           </div>
@@ -267,9 +356,7 @@ function ReaderPage({ articleId }: { articleId: string }) {
 }
 
 function ArticleHeader({ article }: { article: ArticleDTO }) {
-  const authors = article.authors?.length
-    ? article.authors.join(", ")
-    : undefined;
+  const authors = article.authors?.length ? article.authors.join(", ") : undefined;
   const publishedDate = formatDate(article.publishedAt);
   const savedDate = formatDate(article.createdAt);
   const date = publishedDate ?? (savedDate && `Saved ${savedDate}`);
@@ -283,13 +370,11 @@ function ArticleHeader({ article }: { article: ArticleDTO }) {
 
   return (
     <header className="pb-9">
-      <h1 className="text-[1.8em] font-semibold leading-tight tracking-tight">
+      <h1 className="text-[1.8em] leading-tight font-semibold tracking-tight">
         {article.title || "Untitled"}
       </h1>
       {article.description && (
-        <p className="mt-4 text-[1em] italic text-muted">
-          {article.description}
-        </p>
+        <p className="mt-4 text-[1em] text-muted italic">{article.description}</p>
       )}
       {meta && <p className="mt-4 font-sans text-sm text-muted">{meta}</p>}
       {original && (
