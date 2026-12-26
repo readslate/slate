@@ -303,7 +303,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   sidebarToggle('highlights').click();
   await wait(() => find('.highlight-panel'));
   check(!visible(pane) && !visible(rail), 'Highlights belong to the standalone reader');
-  check(getComputedStyle(find('.highlight-panel')).position === (wide ? 'static' : 'absolute'),
+  check(getComputedStyle(find('.highlight-panel')).position === (wide ? 'relative' : 'absolute'),
         'Highlights use a right sidebar on wide windows and an overlay on narrow ones');
   const openProgress = find('.reader-progress').getBoundingClientRect();
   check(Math.abs(openProgress.left) < 1 && Math.abs(openProgress.right - innerWidth) < 1,
@@ -320,6 +320,43 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
     check(find('.reader-toolbar-shell').getBoundingClientRect().right <= highlightPanelRect.left + 1 &&
           find('.reader-main').getBoundingClientRect().right <= highlightPanelRect.left + 1,
           'The top bar and article shrink beside the highlights sidebar');
+    const resizer = find('.sidebar-resizer');
+    const panelWidth = () => find('.highlight-panel').getBoundingClientRect().width;
+    check(resizer && resizer.getAttribute('role') === 'separator' &&
+          resizer.getAttribute('aria-valuemin') === '316' && resizer.getAttribute('aria-valuemax') === '542',
+          'Highlights sidebar exposes a bounded resize separator');
+    resizer.dispatchEvent(new MouseEvent('dblclick', {bubbles:true}));
+    await wait(() => Math.abs(panelWidth() - 360) < 1);
+    check(resizer.getAttribute('aria-valuenow') === '360', 'Double-click resets the highlights width');
+    resizer.focus();
+    press('ArrowRight');
+    await wait(() => Math.abs(panelWidth() - 344) < 1);
+    check(resizer.getAttribute('aria-valuenow') === '344', 'Arrow keys narrow the highlights sidebar');
+    press('ArrowLeft');
+    await wait(() => Math.abs(panelWidth() - 360) < 1);
+    const pointer = (type, x) => resizer.dispatchEvent(new PointerEvent(type, {
+      bubbles:true, cancelable:true, button:0, pointerId:1, pointerType:'mouse', clientX:x, clientY:120,
+    }));
+    pointer('pointerdown', 500);
+    pointer('pointermove', 100);
+    await wait(() => Math.abs(panelWidth() - 542) < 1);
+    pointer('pointerup', 100);
+    check(resizer.getAttribute('aria-valuenow') === '542', 'Dragging stops at the maximum highlights width');
+    pointer('pointerdown', 500);
+    pointer('pointermove', 602);
+    await wait(() => Math.abs(panelWidth() - 440) < 1);
+    pointer('pointerup', 602);
+    check(resizer.getAttribute('aria-valuenow') === '440', 'Dragging resizes the highlights sidebar');
+    check(localStorage.getItem('readerHighlightsWidth') === '440', 'Highlights width persists');
+    pointer('pointerdown', 500);
+    pointer('pointermove', 900);
+    await wait(() => Math.abs(panelWidth() - 316) < 1);
+    pointer('pointerup', 900);
+    check(resizer.getAttribute('aria-valuenow') === '316', 'Dragging stops at the minimum highlights width');
+    resizer.dispatchEvent(new MouseEvent('dblclick', {bubbles:true}));
+    await wait(() => Math.abs(panelWidth() - 360) < 1);
+  } else {
+    check(!visible(find('.sidebar-resizer')), 'Sidebar resizing is unavailable in overlay mode');
   }
   find('.highlight-quote').click();
   check(document.activeElement.matches('mark'), 'Jump focuses marked text');
@@ -364,6 +401,15 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
     sidebarToggle('highlights').click();
     await wait(() => find('.highlight-panel'));
     check(atPassage(), 'Opening the Highlights sidebar keeps the same passage in view');
+    const resizeHandle = find('.sidebar-resizer');
+    const passageWidth = find('.highlight-panel').getBoundingClientRect().width;
+    resizeHandle.focus();
+    press('ArrowLeft');
+    await wait(() => Math.abs(find('.highlight-panel').getBoundingClientRect().width - Math.min(542, passageWidth + 16)) < 1);
+    check(atPassage(), 'Resizing the Highlights sidebar keeps the same passage in view');
+    press('ArrowRight');
+    await wait(() => Math.abs(find('.highlight-panel').getBoundingClientRect().width - passageWidth) < 1);
+    check(atPassage(), 'Restoring the Highlights sidebar width keeps the same passage in view');
     sidebarToggle('highlights').click();
     await wait(() => !find('.highlight-panel'));
     check(atPassage(), 'Closing the Highlights sidebar keeps the same passage in view');

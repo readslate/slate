@@ -2,6 +2,7 @@ import { useParagraphNavigation } from "@/lib/use-paragraph-navigation";
 import { useListNavigation } from "@/lib/use-list-navigation";
 import { Appearance } from "@/components/appearance";
 import { families, readTypography, storageKey, widths, type Typography } from "@/lib/typography";
+import { clampHighlightWidth, readHighlightWidth, saveHighlightWidth } from "@/lib/highlight-width";
 import { loadReadingArticle, useReadingProgress } from "@/lib/reading-progress";
 import { ArticleContent } from "@/components/article-content";
 import { ArticleActions, type ArticleActionHandlers } from "@/components/article-actions";
@@ -79,7 +80,8 @@ function ReaderPage({ articleId }: { articleId: string }) {
   const headings = useMemo(() => collectHeadings(visibleArticle?.document?.blocks ?? []), [visibleArticle]);
   const shallowestLevel = Math.min(...headings.map(heading => heading.level));
   const [type, setType] = useState(readTypography);
-  const { percent: progress, beforeReflow } = useReadingProgress(visibleArticle, scroll, type, sidebars.join());
+  const [highlightWidth, setHighlightWidth] = useState(readHighlightWidth);
+  const { percent: progress, beforeReflow } = useReadingProgress(visibleArticle, scroll, type, `${sidebars.join()}:${highlightWidth}`);
   useParagraphNavigation(scroll, Boolean(visibleArticle));
   const contentsOpen = sidebars.includes("contents");
   const contentsNavigation = useListNavigation(contentsOpen);
@@ -161,12 +163,20 @@ function ReaderPage({ articleId }: { articleId: string }) {
     setType(next);
     localStorage.setItem(storageKey, JSON.stringify(next));
   }
+  function changeHighlightWidth(next: number) {
+    const width = clampHighlightWidth(next);
+    if (width === highlightWidth) return;
+    beforeReflow.current();
+    saveHighlightWidth(width);
+    setHighlightWidth(width);
+  }
   const fallback = families.Serif.includes(type.font) ? "serif" : families.Mono.includes(type.font) ? "monospace" : "sans-serif";
   const style = {
     "--reading-font": `"${type.font}", ${fallback}`,
     "--reading-code": type.code === "System monospace" ? "var(--font-mono)" : `"${type.code}", monospace`,
     "--reading-size": `${type.size}px`, "--reading-leading": type.leading,
     "--reading-width": widths[type.width], "--reading-align": type.alignment === "Left" ? "left" : "justify",
+    "--highlight-width": `${highlightWidth}px`,
   } as CSSProperties;
 
   if (article && article.archived !== actions.archived) {
@@ -215,6 +225,7 @@ function ReaderPage({ articleId }: { articleId: string }) {
         <HighlightReader scrollRef={scroll} articleId={articleId} document={article.document} panel={highlightsOpen} closePanel={() => closeSidebar("highlights")}
           highlightsLatest={sidebars[sidebars.length - 1] === "highlights"}
           toolbar={toolbar}
+          width={highlightWidth} onWidthChange={changeHighlightWidth}
           contents={contentsOpen && (
             <aside ref={contentsNavigation.listRef} onKeyDown={contentsNavigation.onKeyDown} className="contents-panel" aria-label="Article contents" data-reader-sidebar="contents"
               data-latest={sidebars[sidebars.length - 1] === "contents"} tabIndex={-1}>

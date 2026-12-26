@@ -1,9 +1,10 @@
 import { useListNavigation } from "@/lib/use-list-navigation";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { DocumentView } from "./document-view";
 import { Icon } from "./sidebar";
 import { appApi, errorMessage } from "@/lib/api";
 import type { ArticleDocument, Highlight } from "@/lib/article";
+import { highlightWidthBounds } from "@/lib/highlight-width";
 import { paragraphHighlight, selectedPassage, type Passage } from "@/lib/selection";
 
 interface Props {
@@ -15,6 +16,8 @@ interface Props {
   closePanel: () => void;
   header: ReactNode;
   toolbar: ReactNode;
+  width: number;
+  onWidthChange: (width: number) => void;
   scrollRef: RefObject<HTMLDivElement | null>;
 }
 
@@ -25,10 +28,11 @@ interface HighlightMenu {
   y: number;
 }
 
-export function HighlightReader({ articleId, document: article, panel, contents, highlightsLatest, closePanel, header, toolbar, scrollRef }: Props) {
+export function HighlightReader({ articleId, document: article, panel, contents, highlightsLatest, closePanel, header, toolbar, width, onWidthChange, scrollRef }: Props) {
   const body = useRef<HTMLDivElement>(null);
   const action = useRef<HTMLButtonElement>(null);
   const trash = useRef<HTMLButtonElement>(null);
+  const resizeDrag = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
   const [items, setItems] = useState<Highlight[]>([]);
   const lastLoad = useRef(0);
   const [loading, setLoading] = useState(true);
@@ -209,6 +213,46 @@ export function HighlightReader({ articleId, document: article, panel, contents,
     mark?.focus({ preventScroll: true });
   }
 
+  useEffect(() => () => {
+    resizeDrag.current = null;
+    document.body.classList.remove("resizing-sidebar");
+  }, []);
+
+  function startResize(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button !== 0 || window.matchMedia("(width < 960px)").matches) return;
+    event.preventDefault();
+    resizeDrag.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: width };
+    document.body.classList.add("resizing-sidebar");
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Synthetic pointer events have no active pointer to capture.
+    }
+  }
+
+  function moveResize(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = resizeDrag.current;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    onWidthChange(drag.startWidth + drag.startX - event.clientX);
+  }
+
+  function endResize(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = resizeDrag.current;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    resizeDrag.current = null;
+    document.body.classList.remove("resizing-sidebar");
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  }
+
+  function resizeKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const delta = event.key === "ArrowLeft" ? 16 : event.key === "ArrowRight" ? -16 : 0;
+    if (!delta) return;
+    event.preventDefault();
+    onWidthChange(width + delta);
+  }
+
   return (
     <>
       {contents}
@@ -256,6 +300,13 @@ export function HighlightReader({ articleId, document: article, panel, contents,
       {panel && (
         <aside ref={navigation.listRef} onKeyDown={navigation.onKeyDown} className="highlight-panel" aria-label="Article highlights"
           data-reader-sidebar="highlights" data-latest={highlightsLatest} tabIndex={-1}>
+          <div className="sidebar-resizer" role="separator" aria-orientation="vertical"
+            aria-label="Resize highlights sidebar" aria-valuemin={highlightWidthBounds.min}
+            aria-valuemax={highlightWidthBounds.max} aria-valuenow={width} tabIndex={0}
+            onPointerDown={startResize} onPointerMove={moveResize} onPointerUp={endResize}
+            onPointerCancel={endResize} onLostPointerCapture={endResize}
+            onDoubleClick={event => { event.preventDefault(); onWidthChange(highlightWidthBounds.default); }}
+            onKeyDown={resizeKeyDown} />
           <header className="highlight-heading">
             <h2>Highlights</h2>
           </header>
