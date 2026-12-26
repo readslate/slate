@@ -204,12 +204,13 @@ export default function Workspace() {
         event.preventDefault();
         if (event.repeat) return;
         if (key === "Escape") {
-          const sidebar = active.closest("[data-reader-sidebar]") ??
-            reader.current?.querySelector('[data-reader-sidebar][data-latest="true"]');
-          const closeSidebar = sidebar?.querySelector<HTMLButtonElement>("[data-sidebar-close]");
           const selection = window.getSelection();
-          if (closeSidebar) {
-            closeSidebar.click();
+          const sidebar = active.closest<HTMLElement>("[data-reader-sidebar]") ??
+            reader.current?.querySelector<HTMLElement>('[data-reader-sidebar][data-latest="true"]');
+          const toggle = sidebar && reader.current?.querySelector<HTMLButtonElement>(
+            `[data-sidebar-toggle="${sidebar.dataset.readerSidebar}"]`);
+          if (toggle) {
+            toggle.click();
             return;
           }
           if (selection && !selection.isCollapsed) {

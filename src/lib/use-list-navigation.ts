@@ -11,7 +11,6 @@ function focusItem(item: HTMLElement) {
 
 export function useListNavigation(open: boolean, loading = false) {
   const listRef = useRef<HTMLElement>(null);
-  const fallbackRef = useRef<HTMLButtonElement>(null);
   const wasOpen = useRef(false);
   const awaitingItems = useRef(false);
 
@@ -19,17 +18,16 @@ export function useListNavigation(open: boolean, loading = false) {
     const opening = open && !wasOpen.current;
     wasOpen.current = open;
     const list = listRef.current;
-    const fallback = fallbackRef.current;
     if (!open || !list) return;
     if (opening) {
       const first = navigationItems(list)[0];
       awaitingItems.current = !first && loading;
       if (first) focusItem(first);
-      else fallback?.focus({ preventScroll: true });
+      else list.focus({ preventScroll: true });
     } else if (awaitingItems.current && !loading) {
       awaitingItems.current = false;
       const first = navigationItems(list)[0];
-      if (first && document.activeElement === fallback) focusItem(first);
+      if (first && document.activeElement === list) focusItem(first);
     }
   }, [open, loading]);
 
@@ -51,5 +49,5 @@ export function useListNavigation(open: boolean, loading = false) {
     focusItem(items[index]);
   }
 
-  return { listRef, fallbackRef, onKeyDown };
+  return { listRef, onKeyDown };
 }

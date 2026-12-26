@@ -216,11 +216,9 @@ function ReaderPage({ articleId }: { articleId: string }) {
           toolbar={toolbar} progress={progressBar}
           contents={contentsOpen && (
             <aside ref={contentsNavigation.listRef} onKeyDown={contentsNavigation.onKeyDown} className="contents-panel" aria-label="Article contents" data-reader-sidebar="contents"
-              data-latest={sidebars[sidebars.length - 1] === "contents"}>
+              data-latest={sidebars[sidebars.length - 1] === "contents"} tabIndex={-1}>
               <header className="highlight-heading">
                 <h2>Contents</h2>
-                <button ref={contentsNavigation.fallbackRef} className="toolbar-button ml-auto" aria-label="Close contents"
-                  data-sidebar-close onClick={() => closeSidebar("contents")}>×</button>
               </header>
               <ol className="overflow-y-auto px-3 pb-3">
                 {headings.map(heading => (

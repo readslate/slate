@@ -320,7 +320,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
     sidebarToggle('highlights').click();
     await wait(() => find('.highlight-panel'));
   }
-  find('[aria-label="Close highlights"]').click();
+  sidebarToggle('highlights').click();
   await wait(() => !find('.highlight-panel'));
   const nextMark = find('[data-text-block="2"] mark');
   nextMark.scrollIntoView({block:'center'});
@@ -335,7 +335,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   await wait(() => !find('mark') && !find('.highlight-trash'));
   sidebarToggle('highlights').click();
   await wait(() => find('.highlight-panel')?.textContent.includes('No highlights yet.'));
-  find('[aria-label="Close highlights"]').click();
+  sidebarToggle('highlights').click();
   await wait(() => !find('.highlight-panel'));
   const scroll = find('.reader-scroll');
   check(libraryLink.getAttribute('aria-current') === 'location' && link(20).getAttribute('aria-current') === 'page',
@@ -356,7 +356,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
     sidebarToggle('highlights').click();
     await wait(() => find('.highlight-panel'));
     check(atPassage(), 'Opening the Highlights sidebar keeps the same passage in view');
-    find('[aria-label="Close highlights"]').click();
+    sidebarToggle('highlights').click();
     await wait(() => !find('.highlight-panel'));
     check(atPassage(), 'Closing the Highlights sidebar keeps the same passage in view');
   }
@@ -816,8 +816,8 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   }
   press(']');
   await wait(() => find('.highlight-panel'));
-  check(document.activeElement === find('[aria-label="Close highlights"]'),
-        'An unloaded sidebar focuses its close button');
+  check(document.activeElement === find('.highlight-panel'),
+        'An unloaded sidebar focuses the sidebar');
   await wait(() => resolveSidebarHighlights);
   resolveSidebarHighlights([
     {id:'first-quote', selectedText:'First highlight', spans:[{blockId:'start', start:0, end:2}]},

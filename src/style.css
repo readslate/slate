@@ -452,7 +452,7 @@
 .workspace :is(input[type="search"], input[type="url"]):focus {
   border-color: var(--focus-ring);
 }
-.workspace :is(.collection-header h1, .library-scroll, .reader-scroll):focus {
+.workspace :is(.collection-header h1, .library-scroll, .reader-scroll, .contents-panel, .highlight-panel):focus {
   outline: none;
 }
 .library-pane,

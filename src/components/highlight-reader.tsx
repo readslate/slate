@@ -257,11 +257,9 @@ export function HighlightReader({ articleId, document: article, panel, contents,
       </div>
       {panel && (
         <aside ref={navigation.listRef} onKeyDown={navigation.onKeyDown} className="highlight-panel" aria-label="Article highlights"
-          data-reader-sidebar="highlights" data-latest={highlightsLatest}>
+          data-reader-sidebar="highlights" data-latest={highlightsLatest} tabIndex={-1}>
           <header className="highlight-heading">
             <h2>Highlights</h2>
-            <button ref={navigation.fallbackRef} className="toolbar-button ml-auto" onClick={closePanel}
-              aria-label="Close highlights" data-sidebar-close>×</button>
           </header>
           <div className="overflow-y-auto p-4">
             {listError ? (
