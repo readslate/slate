@@ -1,16 +1,16 @@
 import { useParagraphNavigation } from "@/lib/use-paragraph-navigation";
-import { useListNavigation } from "@/lib/use-list-navigation";
 import { Appearance } from "@/components/appearance";
 import { families, readTypography, storageKey, widths, type Typography } from "@/lib/typography";
 import { clampHighlightWidth, readHighlightWidth, saveHighlightWidth } from "@/lib/highlight-width";
 import { loadReadingArticle, useReadingProgress } from "@/lib/reading-progress";
 import { ArticleContent } from "@/components/article-content";
 import { ArticleActions, type ArticleActionHandlers } from "@/components/article-actions";
+import { ArticleHeader } from "@/components/article-header";
 import { HighlightReader } from "@/components/highlight-reader";
 import { Icon } from "@/components/icons";
+import { ReaderContents, type ContentsHeading } from "@/components/reader-contents";
 import { errorMessage, type ArticleDTO } from "@/lib/api";
 import { articlePath, type DocumentBlock } from "@/lib/article";
-import { formatDate, formatReadTime } from "@/lib/format";
 import {
   useEffect,
   useLayoutEffect,
@@ -32,7 +32,7 @@ export default function Reader() {
 
 type Sidebar = "contents" | "highlights";
 
-function collectHeadings(blocks: DocumentBlock[]): { id: string; level: number; label: string }[] {
+function collectHeadings(blocks: DocumentBlock[]): ContentsHeading[] {
   return blocks.flatMap((block) => {
     const children = block.children ? collectHeadings(block.children) : [];
     if (block.type !== "heading") return children;
@@ -96,7 +96,6 @@ function ReaderPage({ articleId }: { articleId: string }) {
     () => collectHeadings(visibleArticle?.document?.blocks ?? []),
     [visibleArticle],
   );
-  const shallowestLevel = Math.min(...headings.map((heading) => heading.level));
   const [type, setType] = useState(readTypography);
   const [highlightWidth, setHighlightWidth] = useState(readHighlightWidth);
   const { percent: progress, beforeReflow } = useReadingProgress(
@@ -107,7 +106,6 @@ function ReaderPage({ articleId }: { articleId: string }) {
   );
   useParagraphNavigation(scroll, Boolean(visibleArticle));
   const contentsOpen = sidebars.includes("contents");
-  const contentsNavigation = useListNavigation(contentsOpen);
   const highlightsOpen = sidebars.includes("highlights");
 
   useEffect(() => {
@@ -287,39 +285,11 @@ function ReaderPage({ articleId }: { articleId: string }) {
           onWidthChange={changeHighlightWidth}
           contents={
             contentsOpen && (
-              // The panel receives focus and arrow keys as part of list navigation.
-              // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
-              <aside
-                ref={contentsNavigation.listRef}
-                onKeyDown={contentsNavigation.onKeyDown}
-                className="contents-panel"
-                aria-label="Article contents"
-                data-reader-sidebar="contents"
-                data-latest={sidebars[sidebars.length - 1] === "contents"}
-                tabIndex={-1}
-              >
-                <header className="highlight-heading">
-                  <h2>Contents</h2>
-                </header>
-                <ol className="overflow-y-auto px-3 pb-3">
-                  {headings.map((heading) => (
-                    <li
-                      key={heading.id}
-                      style={{
-                        paddingInlineStart: Math.max(0, heading.level - shallowestLevel) * 10,
-                      }}
-                    >
-                      <button
-                        data-list-item
-                        className="contents-link"
-                        onClick={() => jumpToHeading(heading.id)}
-                      >
-                        {heading.label}
-                      </button>
-                    </li>
-                  ))}
-                </ol>
-              </aside>
+              <ReaderContents
+                headings={headings}
+                latest={sidebars[sidebars.length - 1] === "contents"}
+                onJump={jumpToHeading}
+              />
             )
           }
           header={<ArticleHeader article={article} />}
@@ -352,41 +322,5 @@ function ReaderPage({ articleId }: { articleId: string }) {
         </div>
       )}
     </div>
-  );
-}
-
-function ArticleHeader({ article }: { article: ArticleDTO }) {
-  const authors = article.authors?.length ? article.authors.join(", ") : undefined;
-  const publishedDate = formatDate(article.publishedAt);
-  const savedDate = formatDate(article.createdAt);
-  const date = publishedDate ?? (savedDate && `Saved ${savedDate}`);
-  const readTime = formatReadTime(Math.ceil(article.readingTimeSeconds / 60));
-
-  const meta = [authors, article.publisher || article.site, date, readTime]
-    .filter(Boolean)
-    .join(" · ");
-
-  const original = article.canonicalUrl || article.url;
-
-  return (
-    <header className="pb-9">
-      <h1 className="text-[1.8em] leading-tight font-semibold tracking-tight">
-        {article.title || "Untitled"}
-      </h1>
-      {article.description && (
-        <p className="mt-4 text-[1em] text-muted italic">{article.description}</p>
-      )}
-      {meta && <p className="mt-4 font-sans text-sm text-muted">{meta}</p>}
-      {original && (
-        <a
-          href={original}
-          target="_blank"
-          rel="noreferrer"
-          className="mt-2 inline-block font-sans text-sm text-muted underline underline-offset-4 hover:text-foreground"
-        >
-          View original ↗
-        </a>
-      )}
-    </header>
   );
 }
