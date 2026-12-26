@@ -36,7 +36,9 @@ There are still plenty of edge cases in the extraction pipeline, and the UI is c
 
 ## Development
 
-The React UI lives in `src/` and the Tauri and Rust app lives in `src-tauri/`. Install Rust, pnpm, and the [Tauri platform prerequisites](https://v2.tauri.app/start/prerequisites/). On Linux, Tauri uses GTK 3 and WebKitGTK 4.1.
+Slate does not have tagged releases yet, so the desktop app is currently run and built from source.
+
+The React UI lives in `src/` and the Tauri and Rust app lives in `src-tauri/`. Install Rust, Node.js, pnpm, and the [Tauri platform prerequisites](https://v2.tauri.app/start/prerequisites/). On Linux, Tauri uses GTK 3 and WebKitGTK 4.1. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full contributor getting started guide.
 
 From the repository root:
 
@@ -44,9 +46,25 @@ From the repository root:
 pnpm install --frozen-lockfile
 pnpm exec tauri dev
 pnpm exec tauri build
-pnpm run build
+```
+
+Run the checks and tests:
+
+```sh
+pnpm format         # format frontend files and sort Tailwind classes
+pnpm check          # Prettier, ESLint, and TypeScript checks
+pnpm check:rust     # rustfmt and clippy for src-tauri
 cargo test --manifest-path src-tauri/Cargo.toml --locked
 ```
+
+For the local UI smoke test, build the frontend first, then run the WebKitGTK harness:
+
+```sh
+pnpm run build
+python3 tests/workspace-webkit.py
+```
+
+The UI smoke test requires Python 3 with PyGObject, GTK 3, and WebKitGTK 4.1. CI runs `pnpm check`, `pnpm build`, and the Rust fmt, clippy, and test checks; the WebKit UI test is currently local only.
 
 Desktop Tauri uses the existing `slate/slate.db` in the OS configuration directory. Set `SLATE_DB_PATH` to a temporary database or a consistent SQLite backup when comparing builds. Android uses SQLite in the app's private storage.
 
