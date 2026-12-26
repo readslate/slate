@@ -14,6 +14,8 @@ interface Props {
   highlightsLatest: boolean;
   closePanel: () => void;
   header: ReactNode;
+  progress: ReactNode;
+  toolbar: ReactNode;
   scrollRef: RefObject<HTMLDivElement | null>;
 }
 
@@ -24,7 +26,7 @@ interface HighlightMenu {
   y: number;
 }
 
-export function HighlightReader({ articleId, document: article, panel, contents, highlightsLatest, closePanel, header, scrollRef }: Props) {
+export function HighlightReader({ articleId, document: article, panel, contents, highlightsLatest, closePanel, header, progress, toolbar, scrollRef }: Props) {
   const body = useRef<HTMLDivElement>(null);
   const action = useRef<HTMLButtonElement>(null);
   const trash = useRef<HTMLButtonElement>(null);
@@ -209,45 +211,49 @@ export function HighlightReader({ articleId, document: article, panel, contents,
   }
 
   return (
-    <div className="highlight-layout">
+    <>
       {contents}
-      <div ref={scrollRef} className="reader-scroll" tabIndex={0} role="region" aria-label="Article"
-        onKeyDown={event => {
-          if (event.key !== "h" || event.target !== event.currentTarget || event.defaultPrevented ||
-              event.repeat || event.nativeEvent.isComposing || event.altKey || event.ctrlKey ||
-              event.metaKey || event.shiftKey || menu ||
-              window.getSelection()?.isCollapsed === false ||
-              document.querySelector(':popover-open, [role="dialog"][aria-modal="true"], dialog[open]')) return;
-          const block = body.current?.querySelector<HTMLElement>("p[data-reader-current] > [data-text-block]");
-          const target = block && paragraphHighlight(block);
-          if (!target) return;
-          event.preventDefault();
-          void save(target, false);
-        }}>
-        <article className="reader-page">
-          {header}
-          <div ref={body} onContextMenu={openHighlightMenu}>
-            <DocumentView document={article} highlights={items} />
-          </div>
-        </article>
-        {passage && (
-          <button ref={action} className="highlight-action" disabled={busy || loading}
-            onMouseDown={event => event.preventDefault()} onClick={() => void save(passage, true)}>
-            {busy ? "Saving…" : "Highlight"}
-          </button>
-        )}
-        {menu && (
-          <button ref={trash} type="button" className="highlight-action highlight-trash"
-            aria-label="Delete highlight" title="Delete highlight" aria-disabled={busy}
-            style={{
-              left: `clamp(4px, ${menu.x}px, calc(100vw - 40px))`,
-              top: `clamp(4px, ${menu.y >= 40 ? menu.y - 40 : menu.y + 4}px, calc(100dvh - 40px))`,
-            }}
-            onClick={() => remove(menu.id, true)}>
-            <Icon name="trash" />
-          </button>
-        )}
-        {actionError && <p className="highlight-feedback" role="alert">{actionError}</p>}
+      <div className="reader-main">
+        {toolbar}
+        {progress}
+        <div ref={scrollRef} className="reader-scroll" tabIndex={0} role="region" aria-label="Article"
+          onKeyDown={event => {
+            if (event.key !== "h" || event.target !== event.currentTarget || event.defaultPrevented ||
+                event.repeat || event.nativeEvent.isComposing || event.altKey || event.ctrlKey ||
+                event.metaKey || event.shiftKey || menu ||
+                window.getSelection()?.isCollapsed === false ||
+                document.querySelector(':popover-open, [role="dialog"][aria-modal="true"], dialog[open]')) return;
+            const block = body.current?.querySelector<HTMLElement>("p[data-reader-current] > [data-text-block]");
+            const target = block && paragraphHighlight(block);
+            if (!target) return;
+            event.preventDefault();
+            void save(target, false);
+          }}>
+          <article className="reader-page">
+            {header}
+            <div ref={body} onContextMenu={openHighlightMenu}>
+              <DocumentView document={article} highlights={items} />
+            </div>
+          </article>
+          {passage && (
+            <button ref={action} className="highlight-action" disabled={busy || loading}
+              onMouseDown={event => event.preventDefault()} onClick={() => void save(passage, true)}>
+              {busy ? "Saving…" : "Highlight"}
+            </button>
+          )}
+          {menu && (
+            <button ref={trash} type="button" className="highlight-action highlight-trash"
+              aria-label="Delete highlight" title="Delete highlight" aria-disabled={busy}
+              style={{
+                left: `clamp(4px, ${menu.x}px, calc(100vw - 40px))`,
+                top: `clamp(4px, ${menu.y >= 40 ? menu.y - 40 : menu.y + 4}px, calc(100dvh - 40px))`,
+              }}
+              onClick={() => remove(menu.id, true)}>
+              <Icon name="trash" />
+            </button>
+          )}
+          {actionError && <p className="highlight-feedback" role="alert">{actionError}</p>}
+        </div>
       </div>
       {panel && (
         <aside ref={navigation.listRef} onKeyDown={navigation.onKeyDown} className="highlight-panel" aria-label="Article highlights"
@@ -277,6 +283,6 @@ export function HighlightReader({ articleId, document: article, panel, contents,
           </div>
         </aside>
       )}
-    </div>
+    </>
   );
 }

@@ -155,6 +155,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   const visible = element => !!element.getClientRects().length;
   const button = text => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === text);
   const back = () => find('.reader-toolbar button[aria-label^="Back to "]');
+  const sidebarToggle = name => find('[data-sidebar-toggle="' + name + '"]');
   const press = (key, options = {}) => (document.activeElement || document.body)
     .dispatchEvent(new KeyboardEvent('keydown', {key, bubbles:true, cancelable:true, ...options}));
   const addShortcut = (options = {}) => press('k', {ctrlKey:true, ...options});
@@ -297,16 +298,26 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   await wait(() => !find('.highlight-trash'));
   check(document.activeElement === mark, 'Escape returns focus to the mark');
 
-  button('Highlights').click();
+  const actionsButton = find('.reader-toolbar button[aria-haspopup="menu"]');
+  check(sidebarToggle('highlights') && actionsButton.closest('.article-actions').nextElementSibling === sidebarToggle('highlights'), 'Highlights toggle follows the article actions');
+  sidebarToggle('highlights').click();
   await wait(() => find('.highlight-panel'));
   check(!visible(pane) && !visible(rail), 'Highlights belong to the standalone reader');
   check(getComputedStyle(find('.highlight-panel')).position === (wide ? 'static' : 'absolute'),
         'Highlights use a right sidebar on wide windows and an overlay on narrow ones');
+  const highlightPanelRect = find('.highlight-panel').getBoundingClientRect();
+  check(Math.abs(highlightPanelRect.top) < 1 && Math.abs(highlightPanelRect.bottom - innerHeight) < 1,
+        'Highlights panel spans the full reader height');
+  if (wide) {
+    check(find('.reader-toolbar-shell').getBoundingClientRect().right <= highlightPanelRect.left + 1 &&
+          find('.reader-main').getBoundingClientRect().right <= highlightPanelRect.left + 1,
+          'The top bar and article shrink beside the highlights sidebar');
+  }
   find('.highlight-quote').click();
   check(document.activeElement.matches('mark'), 'Jump focuses marked text');
   if (!wide) {
     await wait(() => !find('.highlight-panel'));
-    button('Highlights').click();
+    sidebarToggle('highlights').click();
     await wait(() => find('.highlight-panel'));
   }
   find('[aria-label="Close highlights"]').click();
@@ -322,7 +333,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   check(find('mark') && find('.highlight-trash') === trash, 'Delete failure keeps the mark and allows retry');
   trash.click();
   await wait(() => !find('mark') && !find('.highlight-trash'));
-  button('Highlights').click();
+  sidebarToggle('highlights').click();
   await wait(() => find('.highlight-panel')?.textContent.includes('No highlights yet.'));
   find('[aria-label="Close highlights"]').click();
   await wait(() => !find('.highlight-panel'));
@@ -342,7 +353,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
     scroll.scrollTop += passage.getBoundingClientRect().top - scroll.getBoundingClientRect().top + 8;
     await frame();
     check(atPassage(), 'The test passage is at the top of the reader');
-    button('Highlights').click();
+    sidebarToggle('highlights').click();
     await wait(() => find('.highlight-panel'));
     check(atPassage(), 'Opening the Highlights sidebar keeps the same passage in view');
     find('[aria-label="Close highlights"]').click();
@@ -406,7 +417,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
     await wait(() => visible(pane));
     link(21).click();
     await wait(() => find('article')?.textContent.includes('Legacy text'));
-    check(!find('.reader-scroll').scrollTop && !button('Highlights'), 'Legacy article opens at its beginning');
+    check(!find('.reader-scroll').scrollTop && !sidebarToggle('highlights'), 'Legacy article opens at its beginning');
     check(find('[data-html-reader-note]')?.textContent.includes('highlighting is unavailable'),
           'HTML fallback explains missing highlights');
     const fallbackText = find('.reader-content p');
@@ -447,7 +458,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   };
   link(21).click();
   await wait(() => readerActions());
-  check(!button('Highlights') && visible(readerActions()), 'Legacy reader has article actions');
+  check(!sidebarToggle('highlights') && visible(readerActions()), 'Legacy reader has article actions');
   await openMenu(readerActions());
   check(back().title === 'Back to Library', 'Back tooltip names the destination');
   check([...menu().querySelectorAll('kbd')].map(key => key.textContent).join(' ') === 'e #',
@@ -724,14 +735,14 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   }
   link('8').click();
   await wait(() => progress() === 100);
-  check(press('[') && !button('Contents'), 'Legacy HTML has no Contents action');
+  check(press('[') && !sidebarToggle('contents'), 'Legacy HTML has no Contents action');
   back().click();
   await wait(() => !back());
   link(20).click();
   await wait(() => find('.reader-content p'));
   await document.fonts.ready;
   const viewport = find('.reader-scroll');
-  check(press('[') && !button('Contents'), 'Headingless articles leave Contents unavailable');
+  check(press('[') && !sidebarToggle('contents'), 'Headingless articles leave Contents unavailable');
   check(document.activeElement === viewport, 'Clicking an article focuses the viewport after loading');
   viewport.scrollTop = 0;
   await wait(() => currentParagraph() === find('.reader-content p'));
@@ -770,10 +781,18 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   window.webkit.messageHandlers.key.postMessage('Escape');
   await wait(() => !back() && document.activeElement === link(20));
   link(19).click();
-  await wait(() => button('Contents'));
+  await wait(() => sidebarToggle('contents'));
+  check(back().nextElementSibling === sidebarToggle('contents'), 'Contents toggle follows the back button');
   check(!find('.contents-panel'), 'Contents starts closed');
   press('[');
   await wait(() => find('.contents-panel'));
+  const contentsPanelRect = find('.contents-panel').getBoundingClientRect();
+  check(Math.abs(contentsPanelRect.top) < 1 && Math.abs(contentsPanelRect.bottom - innerHeight) < 1,
+        'Contents panel spans the full reader height');
+  if (wide) {
+    check(contentsPanelRect.right <= find('.reader-toolbar-shell').getBoundingClientRect().left + 1,
+          'The top bar shrinks beside the contents sidebar');
+  }
   const entries = find('.contents-panel').querySelectorAll('.contents-link');
   check(entries.length === 2 && [...entries].every(entry => entry.textContent === 'Setup'),
         'Contents lists duplicate and nested headings in document order');
@@ -837,7 +856,7 @@ window.__TAURI_INTERNALS__ = {metadata: {currentWindow: {label: 'main'}}, invoke
   await wait(() => toolbarShell().dataset.retracted === 'false');
   find('.reader-scroll').scrollTop = 80;
   await wait(() => toolbarShell().dataset.retracted === 'true');
-  const contentsTool = button('Contents');
+  const contentsTool = sidebarToggle('contents');
   contentsTool.focus();
   await wait(() => !isToolbarHidden());
   contentsTool.click();

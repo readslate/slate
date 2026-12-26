@@ -6,6 +6,7 @@ import { loadReadingArticle, useReadingProgress } from "@/lib/reading-progress";
 import { ArticleContent } from "@/components/article-content";
 import { ArticleActions, type ArticleActionHandlers } from "@/components/article-actions";
 import { HighlightReader } from "@/components/highlight-reader";
+import { Icon } from "@/components/sidebar";
 import { errorMessage, type ArticleDTO } from "@/lib/api";
 import { articlePath, type DocumentBlock } from "@/lib/article";
 import { formatDate, formatReadTime } from "@/lib/format";
@@ -172,35 +173,47 @@ function ReaderPage({ articleId }: { articleId: string }) {
     return <Navigate to={articlePath(articleId, article.archived)} replace />;
   }
 
-  return (
-    <div className="contents" style={style}>
-      <div className="reader-toolbar-shell" ref={toolbarShell}>
-        <header className="reader-toolbar">
-          <div className="reader-navigation">{controls}</div>
-          {article && (
-            <div className="reader-tools ml-auto flex items-center gap-1">
-              {headings.length > 0 && (
-                <button className="toolbar-button" aria-expanded={contentsOpen}
-                  data-sidebar-toggle="contents" aria-keyshortcuts="[" onClick={() => toggleSidebar("contents")}>Contents</button>
-              )}
-              {article.document && (
-                <button className="toolbar-button" aria-expanded={highlightsOpen}
-                  data-sidebar-toggle="highlights" aria-keyshortcuts="]" onClick={() => toggleSidebar("highlights")}>Highlights</button>
-              )}
-              <Appearance value={type} change={changeTypography} />
-              <ArticleActions article={{ id: article.id, title: article.title || "Untitled" }} {...actions} />
-            </div>
+  const toolbar = (
+    <div className="reader-toolbar-shell" ref={toolbarShell}>
+      <header className="reader-toolbar">
+        <div className="reader-navigation">
+          {controls}
+          {article && headings.length > 0 && (
+            <button className="toolbar-button size-8" aria-label="Contents" title="Contents ([)"
+              aria-expanded={contentsOpen} aria-keyshortcuts="["
+              data-sidebar-toggle="contents" onClick={() => toggleSidebar("contents")}>
+              <Icon name="sidebarLeft" />
+            </button>
           )}
-        </header>
-      </div>
-      {article && (
-        <div className="reader-progress" role="progressbar" aria-label="Reading progress" aria-valuenow={progress}>
-          <div className="reader-progress-fill" style={{ transform: `scaleX(${progress / 100})` }} />
         </div>
-      )}
+        {article && (
+          <div className="reader-tools ml-auto flex items-center gap-1">
+            <Appearance value={type} change={changeTypography} />
+            <ArticleActions article={{ id: article.id, title: article.title || "Untitled" }} {...actions} />
+            {article.document && (
+              <button className="toolbar-button size-8" aria-label="Highlights" title="Highlights (])"
+                aria-expanded={highlightsOpen} aria-keyshortcuts="]"
+                data-sidebar-toggle="highlights" onClick={() => toggleSidebar("highlights")}>
+                <Icon name="sidebarRight" />
+              </button>
+            )}
+          </div>
+        )}
+      </header>
+    </div>
+  );
+  const progressBar = article && (
+    <div className="reader-progress" role="progressbar" aria-label="Reading progress" aria-valuenow={progress}>
+      <div className="reader-progress-fill" style={{ transform: `scaleX(${progress / 100})` }} />
+    </div>
+  );
+
+  return (
+    <div className="reader-layout" style={style}>
       {article?.document ? (
         <HighlightReader scrollRef={scroll} articleId={articleId} document={article.document} panel={highlightsOpen} closePanel={() => closeSidebar("highlights")}
           highlightsLatest={sidebars[sidebars.length - 1] === "highlights"}
+          toolbar={toolbar} progress={progressBar}
           contents={contentsOpen && (
             <aside ref={contentsNavigation.listRef} onKeyDown={contentsNavigation.onKeyDown} className="contents-panel" aria-label="Article contents" data-reader-sidebar="contents"
               data-latest={sidebars[sidebars.length - 1] === "contents"}>
@@ -220,20 +233,24 @@ function ReaderPage({ articleId }: { articleId: string }) {
           )}
           header={<ArticleHeader article={article} />} />
       ) : (
-        <div ref={scroll} className="reader-scroll" tabIndex={0} role="region" aria-label="Article">
-          {article ? (
-            <article className="reader-page">
-              <ArticleHeader article={article} />
-              <p className="mt-4 font-sans text-sm text-muted" data-html-reader-note>
-                This article is shown in HTML view. You can select and copy text, but highlighting is unavailable.
-              </p>
-              <ArticleContent html={article.contentHtml} />
-            </article>
-          ) : (
-            <div className="reader-page text-sm text-muted">
-              {loading ? "Loading article…" : error ?? "Article not found."}
-            </div>
-          )}
+        <div className="reader-main">
+          {toolbar}
+          {progressBar}
+          <div ref={scroll} className="reader-scroll" tabIndex={0} role="region" aria-label="Article">
+            {article ? (
+              <article className="reader-page">
+                <ArticleHeader article={article} />
+                <p className="mt-4 font-sans text-sm text-muted" data-html-reader-note>
+                  This article is shown in HTML view. You can select and copy text, but highlighting is unavailable.
+                </p>
+                <ArticleContent html={article.contentHtml} />
+              </article>
+            ) : (
+              <div className="reader-page text-sm text-muted">
+                {loading ? "Loading article…" : error ?? "Article not found."}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>
