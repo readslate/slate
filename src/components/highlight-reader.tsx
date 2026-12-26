@@ -1,7 +1,18 @@
 import { useListNavigation } from "@/lib/use-list-navigation";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { DocumentView } from "./document-view";
-import { Icon } from "./sidebar";
+import { Icon } from "./icons";
 import { appApi, errorMessage } from "@/lib/api";
 import type { ArticleDocument, Highlight } from "@/lib/article";
 import { highlightWidthBounds } from "@/lib/highlight-width";
@@ -28,7 +39,19 @@ interface HighlightMenu {
   y: number;
 }
 
-export function HighlightReader({ articleId, document: article, panel, contents, highlightsLatest, closePanel, header, toolbar, width, onWidthChange, scrollRef }: Props) {
+export function HighlightReader({
+  articleId,
+  document: article,
+  panel,
+  contents,
+  highlightsLatest,
+  closePanel,
+  header,
+  toolbar,
+  width,
+  onWidthChange,
+  scrollRef,
+}: Props) {
   const body = useRef<HTMLDivElement>(null);
   const action = useRef<HTMLButtonElement>(null);
   const trash = useRef<HTMLButtonElement>(null);
@@ -59,23 +82,38 @@ export function HighlightReader({ articleId, document: article, panel, contents,
   }, [articleId]);
   useEffect(() => {
     void reload();
-    return () => { lastLoad.current++; };
+    return () => {
+      // Incrementing the request counter invalidates the in-flight request.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      lastLoad.current++;
+    };
   }, [reload]);
 
   useEffect(() => {
     let dragging = false;
     const readSelection = () => {
-      if (menu || busy || dragging || !body.current || (action.current && document.activeElement === action.current)) return;
+      if (
+        menu ||
+        busy ||
+        dragging ||
+        !body.current ||
+        (action.current && document.activeElement === action.current)
+      )
+        return;
       setPassage(selectedPassage(body.current));
     };
     const down = (event: PointerEvent) => {
       dragging = body.current?.contains(event.target as Node) ?? false;
       if (dragging) setActionError("");
     };
-    const up = () => { dragging = false; readSelection(); };
+    const up = () => {
+      dragging = false;
+      readSelection();
+    };
     const key = (event: KeyboardEvent) => {
       const button = action.current;
-      if (event.key !== "Tab" || event.shiftKey || !button || button.hidden || button.disabled) return;
+      if (event.key !== "Tab" || event.shiftKey || !button || button.hidden || button.disabled)
+        return;
       const active = document.activeElement;
       const reader = body.current?.closest(".reader-scroll");
       if (active !== button && (active === document.body || reader?.contains(active))) {
@@ -128,8 +166,13 @@ export function HighlightReader({ articleId, document: article, panel, contents,
       if (!button || !viewport) return;
       const rect = passage.range.getBoundingClientRect();
       button.hidden = rect.bottom < viewport.top || rect.top > viewport.bottom;
-      button.style.top = Math.max(viewport.top, Math.min(viewport.bottom - button.offsetHeight, rect.top - button.offsetHeight - 4)) + "px";
-      button.style.left = Math.max(viewport.left, Math.min(viewport.right - button.offsetWidth, rect.left)) + "px";
+      button.style.top =
+        Math.max(
+          viewport.top,
+          Math.min(viewport.bottom - button.offsetHeight, rect.top - button.offsetHeight - 4),
+        ) + "px";
+      button.style.left =
+        Math.max(viewport.left, Math.min(viewport.right - button.offsetWidth, rect.left)) + "px";
     };
     position();
     window.addEventListener("scroll", position, true);
@@ -157,7 +200,7 @@ export function HighlightReader({ articleId, document: article, panel, contents,
     try {
       const saved = await appApi.createHighlight(articleId, target.start, target.end);
       if (!body.current) return;
-      setItems(current => [...current.filter(h => h.id !== saved.id), saved]);
+      setItems((current) => [...current.filter((h) => h.id !== saved.id), saved]);
       if (clearSelection) {
         window.getSelection()?.removeAllRanges();
         setPassage(null);
@@ -184,7 +227,12 @@ export function HighlightReader({ articleId, document: article, panel, contents,
     setPassage(null);
     setActionError("");
     window.getSelection()?.removeAllRanges();
-    setMenu({ id, mark, x: keyboard ? rect.left : event.clientX, y: keyboard ? rect.top : event.clientY });
+    setMenu({
+      id,
+      mark,
+      x: keyboard ? rect.left : event.clientX,
+      y: keyboard ? rect.top : event.clientY,
+    });
   }
 
   async function remove(id: string, inline = false) {
@@ -197,8 +245,8 @@ export function HighlightReader({ articleId, document: article, panel, contents,
       if (inline && document.activeElement === trash.current) {
         body.current?.closest<HTMLElement>(".reader-scroll")?.focus({ preventScroll: true });
       }
-      setMenu(current => current?.id === id ? null : current);
-      setItems(current => current.filter(h => h.id !== id));
+      setMenu((current) => (current?.id === id ? null : current));
+      setItems((current) => current.filter((h) => h.id !== id));
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -207,16 +255,21 @@ export function HighlightReader({ articleId, document: article, panel, contents,
   }
 
   function jump(id: string) {
-    const mark = body.current?.querySelector<HTMLElement>(`[data-highlight-id="${CSS.escape(id)}"]`);
+    const mark = body.current?.querySelector<HTMLElement>(
+      `[data-highlight-id="${CSS.escape(id)}"]`,
+    );
     if (window.matchMedia("(width < 960px)").matches) closePanel();
     mark?.scrollIntoView({ block: "center" });
     mark?.focus({ preventScroll: true });
   }
 
-  useEffect(() => () => {
-    resizeDrag.current = null;
-    document.body.classList.remove("resizing-sidebar");
-  }, []);
+  useEffect(
+    () => () => {
+      resizeDrag.current = null;
+      document.body.classList.remove("resizing-sidebar");
+    },
+    [],
+  );
 
   function startResize(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.button !== 0 || window.matchMedia("(width < 960px)").matches) return;
@@ -258,19 +311,41 @@ export function HighlightReader({ articleId, document: article, panel, contents,
       {contents}
       <div className="reader-main">
         {toolbar}
-        <div ref={scrollRef} className="reader-scroll" tabIndex={0} role="region" aria-label="Article"
-          onKeyDown={event => {
-            if (event.key !== "h" || event.target !== event.currentTarget || event.defaultPrevented ||
-                event.repeat || event.nativeEvent.isComposing || event.altKey || event.ctrlKey ||
-                event.metaKey || event.shiftKey || menu ||
-                window.getSelection()?.isCollapsed === false ||
-                document.querySelector(':popover-open, [role="dialog"][aria-modal="true"], dialog[open]')) return;
-            const block = body.current?.querySelector<HTMLElement>("p[data-reader-current] > [data-text-block]");
+        {/* The focusable reader region handles the paragraph highlight shortcut. */}
+        {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
+        <div
+          ref={scrollRef}
+          className="reader-scroll"
+          tabIndex={0}
+          role="region"
+          aria-label="Article"
+          onKeyDown={(event) => {
+            if (
+              event.key !== "h" ||
+              event.target !== event.currentTarget ||
+              event.defaultPrevented ||
+              event.repeat ||
+              event.nativeEvent.isComposing ||
+              event.altKey ||
+              event.ctrlKey ||
+              event.metaKey ||
+              event.shiftKey ||
+              menu ||
+              window.getSelection()?.isCollapsed === false ||
+              document.querySelector(
+                ':popover-open, [role="dialog"][aria-modal="true"], dialog[open]',
+              )
+            )
+              return;
+            const block = body.current?.querySelector<HTMLElement>(
+              "p[data-reader-current] > [data-text-block]",
+            );
             const target = block && paragraphHighlight(block);
             if (!target) return;
             event.preventDefault();
             void save(target, false);
-          }}>
+          }}
+        >
           <article className="reader-page">
             {header}
             <div ref={body} onContextMenu={openHighlightMenu}>
@@ -278,50 +353,108 @@ export function HighlightReader({ articleId, document: article, panel, contents,
             </div>
           </article>
           {passage && (
-            <button ref={action} className="highlight-action" disabled={busy || loading}
-              onMouseDown={event => event.preventDefault()} onClick={() => void save(passage, true)}>
+            <button
+              ref={action}
+              className="highlight-action"
+              disabled={busy || loading}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => void save(passage, true)}
+            >
               {busy ? "Saving…" : "Highlight"}
             </button>
           )}
           {menu && (
-            <button ref={trash} type="button" className="highlight-action highlight-trash"
-              aria-label="Delete highlight" title="Delete highlight" aria-disabled={busy}
+            <button
+              ref={trash}
+              type="button"
+              className="highlight-action highlight-trash"
+              aria-label="Delete highlight"
+              title="Delete highlight"
+              aria-disabled={busy}
               style={{
                 left: `clamp(4px, ${menu.x}px, calc(100vw - 40px))`,
                 top: `clamp(4px, ${menu.y >= 40 ? menu.y - 40 : menu.y + 4}px, calc(100dvh - 40px))`,
               }}
-              onClick={() => remove(menu.id, true)}>
+              onClick={() => void remove(menu.id, true)}
+            >
               <Icon name="trash" />
             </button>
           )}
-          {actionError && <p className="highlight-feedback" role="alert">{actionError}</p>}
+          {actionError && (
+            <p className="highlight-feedback" role="alert">
+              {actionError}
+            </p>
+          )}
         </div>
       </div>
       {panel && (
-        <aside ref={navigation.listRef} onKeyDown={navigation.onKeyDown} className="highlight-panel" aria-label="Article highlights"
-          data-reader-sidebar="highlights" data-latest={highlightsLatest} tabIndex={-1}>
-          <div className="sidebar-resizer" role="separator" aria-orientation="vertical"
-            aria-label="Resize highlights sidebar" aria-valuemin={highlightWidthBounds.min}
-            aria-valuemax={highlightWidthBounds.max} aria-valuenow={width} tabIndex={0}
-            onPointerDown={startResize} onPointerMove={moveResize} onPointerUp={endResize}
-            onPointerCancel={endResize} onLostPointerCapture={endResize}
-            onDoubleClick={event => { event.preventDefault(); onWidthChange(highlightWidthBounds.default); }}
-            onKeyDown={resizeKeyDown} />
+        // The panel receives focus and arrow keys as part of list navigation.
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
+        <aside
+          ref={navigation.listRef}
+          onKeyDown={navigation.onKeyDown}
+          className="highlight-panel"
+          aria-label="Article highlights"
+          data-reader-sidebar="highlights"
+          data-latest={highlightsLatest}
+          tabIndex={-1}
+        >
+          {/* The separator is focusable and implements keyboard resizing. */}
+          {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
+          <div
+            className="sidebar-resizer"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize highlights sidebar"
+            aria-valuemin={highlightWidthBounds.min}
+            aria-valuemax={highlightWidthBounds.max}
+            aria-valuenow={width}
+            tabIndex={0}
+            onPointerDown={startResize}
+            onPointerMove={moveResize}
+            onPointerUp={endResize}
+            onPointerCancel={endResize}
+            onLostPointerCapture={endResize}
+            onDoubleClick={(event) => {
+              event.preventDefault();
+              onWidthChange(highlightWidthBounds.default);
+            }}
+            onKeyDown={resizeKeyDown}
+          />
           <header className="highlight-heading">
             <h2>Highlights</h2>
           </header>
           <div className="overflow-y-auto p-4">
             {listError ? (
-              <div role="alert">{listError} <button className="toolbar-button" onClick={reload}>Retry</button></div>
-            ) : loading ? <p>Loading…</p> : !items.length ? <p>No highlights yet.</p> : null}
+              <div role="alert">
+                {listError}{" "}
+                <button className="toolbar-button" onClick={() => void reload()}>
+                  Retry
+                </button>
+              </div>
+            ) : loading ? (
+              <p>Loading…</p>
+            ) : !items.length ? (
+              <p>No highlights yet.</p>
+            ) : null}
             {removeError && <p role="alert">{removeError}</p>}
             <ul className="divide-y divide-border">
-              {items.map(item => (
+              {items.map((item) => (
                 <li key={item.id} className="py-3">
-                  <button data-list-item className="highlight-quote" disabled={!item.spans.length}
-                    onClick={() => jump(item.id)}>{item.selectedText}</button>
+                  <button
+                    data-list-item
+                    className="highlight-quote"
+                    disabled={!item.spans.length}
+                    onClick={() => jump(item.id)}
+                  >
+                    {item.selectedText}
+                  </button>
                   {!item.spans.length && <p>Passage unavailable</p>}
-                  <button className="toolbar-button" disabled={busy || loading} onClick={() => remove(item.id)}>
+                  <button
+                    className="toolbar-button"
+                    disabled={busy || loading}
+                    onClick={() => void remove(item.id)}
+                  >
                     Remove highlight
                   </button>
                 </li>

@@ -37,31 +37,29 @@ export function AddArticleDialog({ onClose, onSaved }: AddArticleDialogProps) {
       onClose();
     } catch (err) {
       const msg = errorMessage(err);
-      setError(
-        /already saved/i.test(msg) ? "This article is already saved." : msg,
-      );
+      setError(/already saved/i.test(msg) ? "This article is already saved." : msg);
       setSaving(false);
     }
   };
 
   return (
     <div
+      role="presentation"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-      onClick={() => !saving && onClose()}
+      onClick={(event) => {
+        if (event.target === event.currentTarget && !saving) onClose();
+      }}
     >
       <div
         className="w-full max-w-md rounded-lg border border-border bg-surface p-6 shadow-lg"
-        onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-label="Add article"
       >
         <h2 className="text-xl font-semibold">Add article</h2>
-        <p className="mt-1 text-sm text-muted">
-          Paste a link to save it for later.
-        </p>
+        <p className="mt-1 text-sm text-muted">Paste a link to save it for later.</p>
 
-        <form onSubmit={submit} className="mt-5">
+        <form onSubmit={(event) => void submit(event)} className="mt-5">
           <input
             autoFocus
             type="url"
@@ -72,11 +70,7 @@ export function AddArticleDialog({ onClose, onSaved }: AddArticleDialogProps) {
             disabled={saving}
             className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm placeholder:text-muted/70 disabled:opacity-60"
           />
-          {error && (
-            <p className="mt-2 text-sm text-red-600 dark:text-red-400">
-              {error}
-            </p>
-          )}
+          {error && <p className="mt-2 text-sm text-red-600 dark:text-red-400">{error}</p>}
 
           <div className="mt-5 flex justify-end gap-2">
             <button

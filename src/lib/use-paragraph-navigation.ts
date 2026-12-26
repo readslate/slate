@@ -1,14 +1,18 @@
 import { useLayoutEffect, type RefObject } from "react";
 
-export function useParagraphNavigation(scrollRef: RefObject<HTMLDivElement | null>, articleLoaded: boolean) {
+export function useParagraphNavigation(
+  scrollRef: RefObject<HTMLDivElement | null>,
+  articleLoaded: boolean,
+) {
   useLayoutEffect(() => {
     const element = scrollRef.current;
     if (!element || !articleLoaded) return;
     const viewport = element;
     const toolbar = viewport.closest(".reader-pane")?.querySelector(".reader-toolbar-shell");
 
-    const paragraphs = [...viewport.querySelectorAll<HTMLParagraphElement>(".reader-content p")]
-      .filter(paragraph => paragraph.textContent?.trim());
+    const paragraphs = [
+      ...viewport.querySelectorAll<HTMLParagraphElement>(".reader-content p"),
+    ].filter((paragraph) => paragraph.textContent?.trim());
     if (!paragraphs.length) return;
     let current = -1;
     let keyboardScrollTop: number | undefined;
@@ -40,10 +44,11 @@ export function useParagraphNavigation(scrollRef: RefObject<HTMLDivElement | nul
       };
       if (current >= 0 && startsInBounds(paragraphs[current])) return;
       let index = paragraphs.findIndex(startsInBounds);
-      if (index < 0) index = paragraphs.findIndex(paragraph => {
-        const rect = paragraph.getBoundingClientRect();
-        return rect.bottom > top && rect.top < bottom;
-      });
+      if (index < 0)
+        index = paragraphs.findIndex((paragraph) => {
+          const rect = paragraph.getBoundingClientRect();
+          return rect.bottom > top && rect.top < bottom;
+        });
       if (index >= 0 || current < 0) select(Math.max(0, index));
     }
 
@@ -54,12 +59,27 @@ export function useParagraphNavigation(scrollRef: RefObject<HTMLDivElement | nul
     }
 
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === " " || event.key === "PageDown" || event.key === "PageUp" ||
-          event.key === "Home" || event.key === "End") interruptScroll();
-      if (event.target !== viewport || event.defaultPrevented || event.isComposing ||
-          event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
-          document.querySelector(":popover-open") || document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]') ||
-          window.getSelection()?.isCollapsed === false) return;
+      if (
+        event.key === " " ||
+        event.key === "PageDown" ||
+        event.key === "PageUp" ||
+        event.key === "Home" ||
+        event.key === "End"
+      )
+        interruptScroll();
+      if (
+        event.target !== viewport ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        document.querySelector(":popover-open") ||
+        document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]') ||
+        window.getSelection()?.isCollapsed === false
+      )
+        return;
       const forward = event.key === "j" || event.key === "ArrowDown";
       if (!forward && event.key !== "k" && event.key !== "ArrowUp") return;
 
@@ -69,14 +89,20 @@ export function useParagraphNavigation(scrollRef: RefObject<HTMLDivElement | nul
       const bounds = readingBounds();
       const pendingOffset = (keyboardScrollTop ?? viewport.scrollTop) - viewport.scrollTop;
       const pastBottom = paragraph.bottom - pendingOffset > bounds.bottom;
-      const alignTop = paragraph.top - pendingOffset < bounds.top ||
-        paragraph.height > bounds.bottom - bounds.top || (forward && pastBottom);
+      const alignTop =
+        paragraph.top - pendingOffset < bounds.top ||
+        paragraph.height > bounds.bottom - bounds.top ||
+        (forward && pastBottom);
       if (!alignTop && !pastBottom) return;
 
       const offset = alignTop ? paragraph.top - bounds.top : paragraph.bottom - bounds.bottom;
       const maxScroll = viewport.scrollHeight - viewport.clientHeight;
       const target = Math.round(Math.max(0, Math.min(maxScroll, viewport.scrollTop + offset)));
-      if (target === keyboardScrollTop || (keyboardScrollTop === undefined && target === viewport.scrollTop)) return;
+      if (
+        target === keyboardScrollTop ||
+        (keyboardScrollTop === undefined && target === viewport.scrollTop)
+      )
+        return;
       const behavior = forward && pastBottom && !reducedMotion.matches ? "smooth" : "instant";
       viewport.scrollTo({ top: target, behavior });
       keyboardScrollTop = behavior === "smooth" ? target : viewport.scrollTop;

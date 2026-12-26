@@ -13,11 +13,79 @@ We welcome bug reports, documentation improvements, compatibility fixes, ideas a
 - Small bug fixes and documentation improvements can be submitted directly.
 - Please avoid spending significant time implementing an idea before its direction has been discussed.
 
-## Development setup
+## Getting started
 
-Please refer to the project README for the latest development setup and instructions.
+Slate has no tagged releases yet; contributors run it from source. The React and TypeScript frontend lives in `src/`, the Tauri and Rust backend lives in `src-tauri/`, and the local UI smoke test lives in `tests/`.
 
-Before submitting changes, make sure the application builds and relevant tests pass.
+### Prerequisites
+
+- Rust stable with the `rustfmt` and `clippy` components (`rustup component add rustfmt clippy`).
+- Node.js (CI uses Node 22) and pnpm. The expected pnpm version is pinned in `package.json`.
+- The [Tauri platform prerequisites](https://v2.tauri.app/start/prerequisites/). On Linux, Tauri uses GTK 3 and WebKitGTK 4.1.
+- For the local WebKit UI smoke test: Python 3 with PyGObject, GTK 3, and WebKitGTK 4.1.
+
+For Android development, follow the Android setup instructions in [README.md](README.md#android).
+
+### Setup and run
+
+Install dependencies from the repository root:
+
+```sh
+pnpm install --frozen-lockfile
+```
+
+Run the desktop app in development:
+
+```sh
+pnpm exec tauri dev
+```
+
+On desktop, you can set `SLATE_DB_PATH` to a temporary SQLite database path to keep development data separate from your real library. Android uses SQLite in the app's private storage.
+
+To build the desktop app, run:
+
+```sh
+pnpm exec tauri build
+```
+
+### Checks and tests
+
+Run these before opening a pull request:
+
+```sh
+pnpm format         # format frontend files and sort Tailwind classes
+pnpm check          # Prettier, ESLint, and TypeScript checks
+pnpm check:rust     # rustfmt and clippy for src-tauri
+cargo test --manifest-path src-tauri/Cargo.toml --locked
+```
+
+`pnpm check` runs `format:check`, `lint`, and `typecheck`; run `pnpm format` first when files need formatting. `pnpm check:rust` treats formatting differences and Clippy warnings as failures.
+
+To build the frontend bundle:
+
+```sh
+pnpm run build
+```
+
+### Local UI smoke test
+
+The WebKit UI test drives the built frontend in an offscreen GTK/WebKit window. Build the frontend first, then run:
+
+```sh
+pnpm run build
+python3 tests/workspace-webkit.py
+```
+
+The test script itself is `tests/workspace-webkit.js`, loaded by the Python runner. The test requires Python 3 with PyGObject, GTK 3, and WebKitGTK 4.1. It currently runs locally only and is not part of the GitHub Actions workflow.
+
+### Continuous integration
+
+`.github/workflows/ci.yml` runs two jobs on pull requests and pushes to `main`:
+
+- frontend: `pnpm check` and `pnpm build`;
+- rust: `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, and `cargo test --locked`.
+
+Matching these checks locally before pushing will keep CI green.
 
 ## Submitting changes
 
