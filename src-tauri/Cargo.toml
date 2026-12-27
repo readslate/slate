@@ -15,7 +15,8 @@ tauri-build = { version = "2", features = [] }
 chrono = "0.4"
 ego-tree = "0.11"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "gzip", "brotli", "deflate", "system-proxy"] }
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite_migration = "2.9"
 scraper = "0.29"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

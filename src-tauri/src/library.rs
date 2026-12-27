@@ -8,12 +8,15 @@ use crate::{
 };
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
+use rusqlite_migration::{Migrations, M};
 use serde::{Deserialize, Serialize};
 use std::{path::Path, time::Duration};
 use uuid::Uuid;
 
-const SCHEMA: &str = include_str!("../schema.sql");
-const SCHEMA_VERSION: i64 = 3;
+const MIGRATION_ARRAY: &[M] =
+    &[M::up(include_str!("../migrations/001_init.sql")).foreign_key_check()];
+
+const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY);
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -90,8 +93,9 @@ impl Library {
         }
         let mut db = Connection::open(path)?;
         db.busy_timeout(Duration::from_secs(5))?;
+        db.pragma_update(None, "foreign_keys", false)?;
+        MIGRATIONS.to_latest(&mut db)?;
         db.pragma_update(None, "foreign_keys", true)?;
-        migrate(&mut db)?;
         db.pragma_update(None, "journal_mode", "WAL")?;
         Ok(Self { db })
     }
@@ -318,31 +322,6 @@ impl Library {
     }
 }
 
-fn migrate(db: &mut Connection) -> Result<(), Box<dyn std::error::Error>> {
-    let transaction = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let version: i64 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version > SCHEMA_VERSION {
-        return Err(format!(
-            "Library schema {version} is newer than supported version {SCHEMA_VERSION}"
-        )
-        .into());
-    }
-    transaction.execute_batch(SCHEMA)?;
-    for column in ["document_json", "archived_at"] {
-        let exists: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('articles') WHERE name = ?1)",
-            [column],
-            |row| row.get(0),
-        )?;
-        if !exists {
-            transaction.execute_batch(&format!("ALTER TABLE articles ADD COLUMN {column} TEXT"))?;
-        }
-    }
-    transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-    transaction.commit()?;
-    Ok(())
-}
-
 pub fn sql_error(error: rusqlite::Error) -> String {
     format!("Access library: {error}")
 }
@@ -525,20 +504,17 @@ mod tests {
     use url::Url;
 
     #[test]
-    fn migrates_and_persists_reading_progress_by_article() {
+    fn persists_reading_progress_by_article() {
         let path = std::env::temp_dir().join(format!("slate-progress-{}.db", Uuid::new_v4()));
         {
-            let db = Connection::open(&path).unwrap();
-            db.execute_batch(
-                SCHEMA
-                    .split("CREATE TABLE IF NOT EXISTS article_progress")
-                    .next()
-                    .unwrap(),
-            )
-            .unwrap();
-            db.pragma_update(None, "user_version", 2).unwrap();
-            db.execute_batch("INSERT INTO articles (id, url, title, content_html, content_text, created_at, updated_at, fetched_at)
-                VALUES ('a', 'https://example.test', 'Saved', '<p>Old</p>', 'Old', 'now', 'now', 'now');").unwrap();
+            let library = Library::open(&path).unwrap();
+            library
+                .db
+                .execute_batch(
+                    "INSERT INTO articles (id, url, title, content_html, content_text, created_at, updated_at, fetched_at)
+                     VALUES ('a', 'https://example.test', 'Saved', '<p>Old</p>', 'Old', 'now', 'now', 'now');",
+                )
+                .unwrap();
         }
         {
             let library = Library::open(&path).unwrap();
@@ -707,21 +683,6 @@ mod tests {
     }
 
     #[test]
-    fn upgrades_the_legacy_schema_without_rewriting_articles() {
-        let mut db = Connection::open_in_memory().unwrap();
-        let old_schema = SCHEMA.replace(",\n  document_json TEXT", "");
-        db.execute_batch(&old_schema).unwrap();
-        db.execute_batch("INSERT INTO articles (id, url, title, content_html, content_text, created_at, updated_at, fetched_at)
-            VALUES ('legacy', 'https://example.test/legacy', 'Legacy', '<p>Saved copy</p>', 'Saved copy', '2026-01-01', '2026-01-01', '2026-01-01');").unwrap();
-        migrate(&mut db).unwrap();
-        migrate(&mut db).unwrap();
-        let library = Library { db };
-        let saved = library.get("legacy").unwrap().unwrap();
-        assert_eq!(saved.content_html, "<p>Saved copy</p>");
-        assert!(saved.document.is_some());
-    }
-
-    #[test]
     fn restores_highlights_for_multi_paragraph_lists() {
         let library = Library::open(Path::new(":memory:")).unwrap();
         let body = "<article><ul><li><p>First paragraph in the entry.</p><p>Second paragraph in the same entry.</p></li></ul></article>";
@@ -777,22 +738,22 @@ mod tests {
     }
 
     #[test]
-    fn migrates_and_persists_archive_moves_and_cascades_article_deletion() {
+    fn persists_archive_moves_and_cascades_article_deletion() {
         let path = std::env::temp_dir().join(format!("slate-archive-{}.db", Uuid::new_v4()));
         {
-            let db = Connection::open(&path).unwrap();
-            db.execute_batch(&SCHEMA.replace(",\n  archived_at TEXT", ""))
+            let library = Library::open(&path).unwrap();
+            library
+                .db
+                .execute_batch(
+                    "INSERT INTO articles (id, url, title, content_html, content_text, status, created_at, updated_at, fetched_at, document_json)
+                     VALUES ('first', 'https://example.test/first', 'First', '<p>Saved</p>', 'Saved', 'finished', '2026-01-01', '2026-01-01', '2026-01-01',
+                             '{\"version\":1,\"blocks\":[{\"id\":\"b1\",\"type\":\"paragraph\",\"text\":\"Saved\",\"inlines\":[{\"type\":\"text\",\"text\":\"Saved\"}]}]}'),
+                            ('second', 'https://example.test/second', 'Second', '<p>Legacy</p>', 'Legacy', 'unread', '2026-01-02', '2026-01-02', '2026-01-02', NULL);
+                     INSERT INTO article_highlights VALUES ('mark','first','b1',0,'b1',5,'Saved','2026-01-01');
+                     INSERT INTO authors VALUES ('author','Writer','writer');
+                     INSERT INTO article_authors VALUES ('first','author',0), ('second','author',0);",
+                )
                 .unwrap();
-            db.pragma_update(None, "user_version", 1).unwrap();
-            db.execute_batch(
-                "INSERT INTO articles (id, url, title, content_html, content_text, status, created_at, updated_at, fetched_at, document_json)
-                 VALUES ('first', 'https://example.test/first', 'First', '<p>Saved</p>', 'Saved', 'finished', '2026-01-01', '2026-01-01', '2026-01-01',
-                         '{\"version\":1,\"blocks\":[{\"id\":\"b1\",\"type\":\"paragraph\",\"text\":\"Saved\",\"inlines\":[{\"type\":\"text\",\"text\":\"Saved\"}]}]}'),
-                        ('second', 'https://example.test/second', 'Second', '<p>Legacy</p>', 'Legacy', 'unread', '2026-01-02', '2026-01-02', '2026-01-02', NULL);
-                 INSERT INTO article_highlights VALUES ('mark','first','b1',0,'b1',5,'Saved','2026-01-01');
-                 INSERT INTO authors VALUES ('author','Writer','writer');
-                 INSERT INTO article_authors VALUES ('first','author',0), ('second','author',0);"
-            ).unwrap();
         }
         let ids = |library: &Library, archived| -> Vec<String> {
             library

@@ -90,6 +90,11 @@ Do not invent numeric performance targets. Measure before claiming that a change
 - Do not add external AI APIs or remote content-processing services to the reading path.
 - Preserve existing local data. Treat data migrations and changes to persisted document formats as high-risk work: inspect existing data, explain compatibility implications, add migration tests where applicable, and obtain approval before destructive or irreversible changes.
 
+## Database Migrations
+
+- Before the first release, edit `001_init.sql` freely and delete the local database afterwards.
+- After release, never edit a shipped migration file. Add the next numbered file (for example `002_something.sql`), list it in `MIGRATIONS`, and test upgrading a database that already contains data.
+
 ## Engineering Practices
 
 - Read the relevant code, call sites, data structures, and tests before editing.
