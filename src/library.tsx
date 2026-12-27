@@ -4,7 +4,8 @@ import { DeleteArticleDialog } from "@/components/delete-article-dialog";
 import type { ActionArticle, ArticleActionHandlers } from "@/components/article-actions";
 import { LibraryItem } from "@/components/library-item";
 import { AddArticleDialog } from "@/components/add-article-dialog";
-import { Icon, Sidebar } from "@/components/sidebar";
+import { Icon } from "@/components/icons";
+import { Sidebar } from "@/components/sidebar";
 import { appApi, errorMessage, type ArticleListItem } from "@/lib/api";
 import { useArticleSearch } from "@/lib/use-article-search";
 import { changeFullscreen } from "@/lib/fullscreen";
@@ -17,7 +18,11 @@ export default function Workspace() {
   const articleId = (archived ? archiveRead : libraryRead)?.params.id;
   const home = archived ? "/archive" : "/";
   const collection = archived ? "Archive" : "Library";
-  const [list, setList] = useState<{ archived: boolean; articles: ArticleListItem[]; error?: string }>();
+  const [list, setList] = useState<{
+    archived: boolean;
+    articles: ArticleListItem[];
+    error?: string;
+  }>();
   const articles = list?.archived === archived ? list.articles : undefined;
   const listError = list?.archived === archived ? list.error : undefined;
   const lastRequest = useRef(0);
@@ -41,7 +46,11 @@ export default function Workspace() {
 
   useEffect(() => {
     void load(archived);
-    return () => { lastRequest.current++; };
+    return () => {
+      // Incrementing the request counter invalidates the in-flight request.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      lastRequest.current++;
+    };
   }, [archived, load]);
 
   const [busy, setBusy] = useState(false);
@@ -64,7 +73,7 @@ export default function Workspace() {
   function openSearch() {
     focusSearch.current = true;
     setSearchOpen(true);
-    if (articleId) navigate(home);
+    if (articleId) void navigate(home);
     else if (searchInput.current?.getClientRects().length) {
       searchInput.current.focus();
       focusSearch.current = false;
@@ -141,16 +150,19 @@ export default function Workspace() {
       const view = currentView.current;
       if (view.home === origin.home) {
         const index = searchOpen
-          ? search.items.findIndex(article => article.id === id)
-          : view.articles?.findIndex(article => article.id === id) ?? -1;
+          ? search.items.findIndex((article) => article.id === id)
+          : (view.articles?.findIndex((article) => article.id === id) ?? -1);
         if (index >= 0 || view.articleId === id) {
-          setList(current => current?.archived === view.archived
-            ? { ...current, articles: current.articles.filter(article => article.id !== id) }
-            : current);
-          if (!searchOpen || deleting) setFocusAfterAction({ home: view.home, index: Math.max(0, index) });
+          setList((current) =>
+            current?.archived === view.archived
+              ? { ...current, articles: current.articles.filter((article) => article.id !== id) }
+              : current,
+          );
+          if (!searchOpen || deleting)
+            setFocusAfterAction({ home: view.home, index: Math.max(0, index) });
         }
       }
-      if (view.articleId === id) navigate(view.home, { replace: true });
+      if (view.articleId === id) void navigate(view.home, { replace: true });
       void load(view.archived);
       search.refresh(deleting ? id : undefined);
     } finally {
@@ -168,7 +180,7 @@ export default function Workspace() {
     return {
       archived: isArchived,
       busy,
-      moveArticle: id => updateArticle(id, () => appApi.setArticleArchived(id, !isArchived)),
+      moveArticle: (id) => updateArticle(id, () => appApi.setArticleArchived(id, !isArchived)),
       confirmDelete,
     };
   }
@@ -178,11 +190,23 @@ export default function Workspace() {
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       const { key } = event;
-      if (event.defaultPrevented || event.isComposing || deleteTarget || helpOpen ||
-          document.querySelector(":popover-open")) return;
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        deleteTarget ||
+        helpOpen ||
+        document.querySelector(":popover-open")
+      )
+        return;
 
       const active = document.activeElement;
-      if (key.toLowerCase() === "k" && event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
+      if (
+        key.toLowerCase() === "k" &&
+        event.ctrlKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.shiftKey
+      ) {
         if (reader.current?.querySelector(".highlight-trash")) return;
         event.preventDefault();
         if (!event.repeat && !addOpen) {
@@ -192,7 +216,13 @@ export default function Workspace() {
         return;
       }
       if (addOpen) return;
-      if (key.toLowerCase() === "d" && event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey) {
+      if (
+        key.toLowerCase() === "d" &&
+        event.altKey &&
+        event.shiftKey &&
+        !event.ctrlKey &&
+        !event.metaKey
+      ) {
         if (reader.current?.querySelector(".highlight-trash")) return;
         event.preventDefault();
         if (!event.repeat) themeButton.current?.click();
@@ -205,10 +235,14 @@ export default function Workspace() {
         if (event.repeat) return;
         if (key === "Escape") {
           const selection = window.getSelection();
-          const sidebar = active.closest<HTMLElement>("[data-reader-sidebar]") ??
+          const sidebar =
+            active.closest<HTMLElement>("[data-reader-sidebar]") ??
             reader.current?.querySelector<HTMLElement>('[data-reader-sidebar][data-latest="true"]');
-          const toggle = sidebar && reader.current?.querySelector<HTMLButtonElement>(
-            `[data-sidebar-toggle="${sidebar.dataset.readerSidebar}"]`);
+          const toggle =
+            sidebar &&
+            reader.current?.querySelector<HTMLButtonElement>(
+              `[data-sidebar-toggle="${sidebar.dataset.readerSidebar}"]`,
+            );
           if (toggle) {
             toggle.click();
             return;
@@ -225,22 +259,34 @@ export default function Workspace() {
         }
         if (windowShortcutPending.current) return;
         windowShortcutPending.current = true;
-        void changeFullscreen(key === "F11").then(handled => {
-          if (!handled && key === "Escape" && articleId && currentView.current.articleId === articleId) {
-            navigate(home);
-          }
-        }).catch(error => setShortcutError(errorMessage(error)))
-          .finally(() => { windowShortcutPending.current = false; });
+        void changeFullscreen(key === "F11")
+          .then((handled) => {
+            if (
+              !handled &&
+              key === "Escape" &&
+              articleId &&
+              currentView.current.articleId === articleId
+            ) {
+              void navigate(home);
+            }
+          })
+          .catch((error) => setShortcutError(errorMessage(error)))
+          .finally(() => {
+            windowShortcutPending.current = false;
+          });
         return;
       }
-      if (active.isContentEditable || active.closest("input, textarea, select, [role=textbox]")) return;
+      if (active.isContentEditable || active.closest("input, textarea, select, [role=textbox]"))
+        return;
 
       const inList = library.current?.contains(active);
       const inReader = reader.current?.contains(active);
       const row = active.closest<HTMLAnchorElement>("[data-article-id]");
       if ((key === "[" || key === "]") && !event.shiftKey) {
         const sidebar = key === "[" ? "contents" : "highlights";
-        const toggle = reader.current?.querySelector<HTMLButtonElement>(`[data-sidebar-toggle="${sidebar}"]`);
+        const toggle = reader.current?.querySelector<HTMLButtonElement>(
+          `[data-sidebar-toggle="${sidebar}"]`,
+        );
         if (toggle && !reader.current?.querySelector(".highlight-trash")) {
           event.preventDefault();
           if (!event.repeat) toggle.click();
@@ -250,10 +296,16 @@ export default function Workspace() {
       if (window.getSelection()?.isCollapsed === false) return;
 
       if ((key === "j" || key === "k") && !articleId && library.current) {
-        const rows = Array.from(library.current.querySelectorAll<HTMLAnchorElement>("[data-article-id]"));
+        const rows = Array.from(
+          library.current.querySelectorAll<HTMLAnchorElement>("[data-article-id]"),
+        );
         const current = row ? rows.indexOf(row) : -1;
-        const index = current < 0 ? (key === "j" ? 0 : rows.length - 1)
-          : Math.max(0, Math.min(rows.length - 1, current + (key === "j" ? 1 : -1)));
+        const index =
+          current < 0
+            ? key === "j"
+              ? 0
+              : rows.length - 1
+            : Math.max(0, Math.min(rows.length - 1, current + (key === "j" ? 1 : -1)));
         const next = rows[index];
         if (!next) return;
         event.preventDefault();
@@ -280,12 +332,17 @@ export default function Workspace() {
         if (!target || !id) return;
         event.preventDefault();
         setShortcutError("");
-        if (key === "#") confirmDelete({ id, title: target.dataset.articleTitle ?? "Untitled" }, active);
+        if (key === "#")
+          confirmDelete({ id, title: target.dataset.articleTitle ?? "Untitled" }, active);
         else {
-          const membership = inReader ? archived : searchOpen
-            ? search.items.find(item => item.id === id)?.archived ?? archived
-            : archived;
-          void articleActions(membership).moveArticle(id).catch(err => setShortcutError(errorMessage(err)));
+          const membership = inReader
+            ? archived
+            : searchOpen
+              ? (search.items.find((item) => item.id === id)?.archived ?? archived)
+              : archived;
+          void articleActions(membership)
+            .moveArticle(id)
+            .catch((err) => setShortcutError(errorMessage(err)));
         }
       }
     }
@@ -311,8 +368,15 @@ export default function Workspace() {
 
   return (
     <div className="workspace">
-      <Sidebar onAddClick={openAddDialog} archived={archived} searching={searchOpen}
-        onSearch={openSearch} onCollection={closeSearch} themeButtonRef={themeButton} hidden={Boolean(articleId)} />
+      <Sidebar
+        onAddClick={openAddDialog}
+        archived={archived}
+        searching={searchOpen}
+        onSearch={openSearch}
+        onCollection={closeSearch}
+        themeButtonRef={themeButton}
+        hidden={Boolean(articleId)}
+      />
       <main
         ref={library}
         className="library-pane"
@@ -320,17 +384,25 @@ export default function Workspace() {
         hidden={Boolean(articleId)}
       >
         <header className="collection-header">
-          <h1 id="collection-title" tabIndex={-1}>{searchOpen ? "Search" : collection}</h1>
+          <h1 id="collection-title" tabIndex={-1}>
+            {searchOpen ? "Search" : collection}
+          </h1>
           {searchOpen && (
-            <input ref={searchInput} aria-label="Search saved articles" type="search" placeholder="Search articles…"
+            <input
+              ref={searchInput}
+              aria-label="Search saved articles"
+              type="search"
+              placeholder="Search articles…"
               className="mt-4 w-full rounded-md border border-border bg-surface px-3 py-2 text-sm"
-              value={search.query} onChange={event => search.setQuery(event.target.value)}
-              onKeyDown={event => {
+              value={search.query}
+              onChange={(event) => search.setQuery(event.target.value)}
+              onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.nativeEvent.isComposing) {
                   event.preventDefault();
                   library.current?.querySelector<HTMLAnchorElement>("[data-article-id]")?.focus();
                 }
-              }} />
+              }}
+            />
           )}
         </header>
         <div className="library-scroll" tabIndex={-1}>
@@ -339,18 +411,35 @@ export default function Workspace() {
               <>
                 {search.error ? (
                   <div className="space-y-2 p-3">
-                    <p role="alert" className="text-sm text-red-600 dark:text-red-400">{search.error}</p>
-                    <button className="toolbar-button" onClick={() => search.refresh()}>Retry</button>
+                    <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+                      {search.error}
+                    </p>
+                    <button className="toolbar-button" onClick={() => search.refresh()}>
+                      Retry
+                    </button>
                   </div>
                 ) : search.items.length ? (
-                  <ul className="library-items" aria-label="Search results" aria-busy={search.loading}>
-                    {search.items.map(item => (
-                      <LibraryItem key={item.id} item={item} actions={articleActions(item.archived)} showArchive />
+                  <ul
+                    className="library-items"
+                    aria-label="Search results"
+                    aria-busy={search.loading}
+                  >
+                    {search.items.map((item) => (
+                      <LibraryItem
+                        key={item.id}
+                        item={item}
+                        actions={articleActions(item.archived)}
+                        showArchive
+                      />
                     ))}
                   </ul>
                 ) : (
                   <p role="status" className="px-3 py-4 text-sm text-muted">
-                    {search.loading ? "Searching…" : search.term ? "No matching articles." : "Search by title, site, or article text."}
+                    {search.loading
+                      ? "Searching…"
+                      : search.term
+                        ? "No matching articles."
+                        : "Search by title, site, or article text."}
                   </p>
                 )}
               </>
@@ -360,7 +449,7 @@ export default function Workspace() {
               <div className="space-y-2">
                 <p className="text-sm text-red-600 dark:text-red-400">{listError}</p>
                 <button
-                  onClick={() => load(archived)}
+                  onClick={() => void load(archived)}
                   className="rounded-md bg-accent-soft px-3 py-2 text-sm font-medium transition-colors hover:bg-foreground/10"
                 >
                   Retry
@@ -382,29 +471,51 @@ export default function Workspace() {
       </main>
       {articleId && (
         <main ref={reader} className="reader-pane" aria-label="Reader">
-          <Outlet context={{ actions, controls: <>
-            <button className="toolbar-button size-9" aria-label={`Back to ${collection}`}
-              title={`Back to ${collection}`} onClick={() => navigate(home)}>
-              <Icon name="chevronLeft" />
-            </button>
-          </> }} />
+          <Outlet
+            context={{
+              actions,
+              controls: (
+                <>
+                  <button
+                    className="toolbar-button size-9"
+                    aria-label={`Back to ${collection}`}
+                    title={`Back to ${collection}`}
+                    onClick={() => void navigate(home)}
+                  >
+                    <Icon name="chevronLeft" />
+                  </button>
+                </>
+              ),
+            }}
+          />
         </main>
       )}
 
-      {shortcutError && <p className="highlight-feedback" role="alert">{shortcutError}</p>}
+      {shortcutError && (
+        <p className="highlight-feedback" role="alert">
+          {shortcutError}
+        </p>
+      )}
       {helpOpen && <KeyboardHelp onClose={() => setHelpOpen(false)} />}
       {deleteTarget && (
-        <DeleteArticleDialog title={deleteTarget.title} busy={busy} error={deleteError}
+        <DeleteArticleDialog
+          title={deleteTarget.title}
+          busy={busy}
+          error={deleteError}
           onCancel={() => {
             returnFocus.current = deleteTarget.trigger;
             setDeleteTarget(undefined);
           }}
-          onDelete={deleteArticle} />
+          onDelete={() => void deleteArticle()}
+        />
       )}
       {addOpen && (
         <AddArticleDialog
           onClose={() => setAddOpen(false)}
-          onSaved={() => { void load(currentView.current.archived); search.refresh(); }}
+          onSaved={() => {
+            void load(currentView.current.archived);
+            search.refresh();
+          }}
         />
       )}
     </div>
@@ -416,8 +527,7 @@ function EmptyLibrary({ onAddClick }: { onAddClick: () => void }) {
     <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border px-8 py-20 text-center">
       <h2 className="text-xl font-semibold">Nothing here yet</h2>
       <p className="mt-2 max-w-sm text-sm text-muted">
-        Save your first article and it will show up here, ready to read
-        whenever you are.
+        Save your first article and it will show up here, ready to read whenever you are.
       </p>
       <button
         onClick={onAddClick}

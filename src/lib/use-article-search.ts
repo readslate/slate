@@ -16,13 +16,16 @@ export function useArticleSearch(enabled: boolean) {
   useEffect(() => {
     if (!term) return;
     let current = true;
-    const timer = window.setTimeout(async () => {
-      try {
-        const items = await appApi.searchArticles(term);
-        if (current) setResponse({ query: term, revision, items });
-      } catch (error) {
-        if (current) setResponse({ query: term, revision, items: [], error: errorMessage(error) });
-      }
+    const timer = window.setTimeout(() => {
+      void appApi.searchArticles(term).then(
+        (items) => {
+          if (current) setResponse({ query: term, revision, items });
+        },
+        (error: unknown) => {
+          if (current)
+            setResponse({ query: term, revision, items: [], error: errorMessage(error) });
+        },
+      );
     }, 150);
     return () => {
       current = false;
@@ -40,9 +43,12 @@ export function useArticleSearch(enabled: boolean) {
     error: result?.revision === revision ? result.error : undefined,
     refresh: (removedId?: string) => {
       if (removedId) {
-        setResponse(current => current && { ...current, items: current.items.filter(item => item.id !== removedId) });
+        setResponse(
+          (current) =>
+            current && { ...current, items: current.items.filter((item) => item.id !== removedId) },
+        );
       }
-      setRevision(value => value + 1);
+      setRevision((value) => value + 1);
     },
   };
 }

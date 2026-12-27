@@ -11,7 +11,13 @@ const Marks = createContext(new Map<string, TextMark[]>());
 
 // DocumentView renders the application-owned article document. Every value is
 // rendered as React text or a known element; no source HTML is injected.
-export function DocumentView({ document, highlights }: { document: ArticleDocument; highlights: Highlight[] }) {
+export function DocumentView({
+  document,
+  highlights,
+}: {
+  document: ArticleDocument;
+  highlights: Highlight[];
+}) {
   const marks = useMemo(() => {
     const byBlock = new Map<string, TextMark[]>();
     for (const { id, spans } of highlights) {
@@ -25,11 +31,7 @@ export function DocumentView({ document, highlights }: { document: ArticleDocume
     return byBlock;
   }, [highlights]);
   if (!document.blocks?.length) {
-    return (
-      <p className="text-sm text-muted">
-        No content was extracted for this article.
-      </p>
-    );
+    return <p className="text-sm text-muted">No content was extracted for this article.</p>;
   }
 
   return (
@@ -46,11 +48,17 @@ export function DocumentView({ document, highlights }: { document: ArticleDocume
 function BlockView({ block }: { block: DocumentBlock }) {
   switch (block.type) {
     case "paragraph":
-      return <p><BlockText block={block} /></p>;
+      return (
+        <p>
+          <BlockText block={block} />
+        </p>
+      );
 
     case "heading":
       return (
-        <Heading level={block.level}><BlockText block={block} /></Heading>
+        <Heading level={block.level}>
+          <BlockText block={block} />
+        </Heading>
       );
 
     case "quote":
@@ -72,11 +80,7 @@ function BlockView({ block }: { block: DocumentBlock }) {
     case "code":
       return (
         <pre>
-          <code
-            className={
-              block.language ? `language-${block.language}` : undefined
-            }
-          >
+          <code className={block.language ? `language-${block.language}` : undefined}>
             <BlockText block={block} />
           </code>
         </pre>
@@ -104,11 +108,7 @@ function BlockView({ block }: { block: DocumentBlock }) {
         colSpan: block.colSpan ?? 1,
         rowSpan: block.rowSpan ?? 1,
       };
-      return block.header ? (
-        <th {...spans}>{content}</th>
-      ) : (
-        <td {...spans}>{content}</td>
-      );
+      return block.header ? <th {...spans}>{content}</th> : <td {...spans}>{content}</td>;
     }
 
     default:
@@ -131,9 +131,7 @@ function ImageView({ block }: { block: DocumentBlock }) {
   if (!block.src) {
     return null;
   }
-  const caption = block.text
-    ? <BlockText block={block} />
-    : null;
+  const caption = block.text ? <BlockText block={block} /> : null;
   return (
     <figure>
       <img src={block.src} alt={block.alt ?? ""} loading="lazy" />
@@ -158,7 +156,11 @@ function markedText(text: string, offset: number, marks: TextMark[]): ReactNode 
     const end = Math.min(text.length, mark.end - offset);
     if (start >= end) continue;
     pieces.push(text.slice(cursor, start));
-    pieces.push(<mark key={mark.id} tabIndex={-1} data-highlight-id={mark.id}>{text.slice(start, end)}</mark>);
+    pieces.push(
+      <mark key={mark.id} tabIndex={-1} data-highlight-id={mark.id}>
+        {text.slice(start, end)}
+      </mark>,
+    );
     cursor = end;
   }
   pieces.push(text.slice(cursor));
@@ -168,18 +170,24 @@ function markedText(text: string, offset: number, marks: TextMark[]): ReactNode 
 function BlockText({ block }: { block: DocumentBlock }) {
   const marks = useContext(Marks).get(block.id) ?? [];
   let offset = 0;
-  const content = block.inlines?.length ? block.inlines.map((inline, key) => {
-    if (inline.type === "break") {
-      offset++;
-      return <br key={key} />;
-    }
-    const text = inline.text ?? "";
-    const content = applyMarks(markedText(text, offset, marks), inline.marks);
-    offset += text.length;
-    return inline.type === "link" && inline.href
-      ? <a key={key} href={inline.href}>{content}</a>
-      : <Fragment key={key}>{content}</Fragment>;
-  }) : markedText(block.text ?? "", 0, marks);
+  const content = block.inlines?.length
+    ? block.inlines.map((inline, key) => {
+        if (inline.type === "break") {
+          offset++;
+          return <br key={key} />;
+        }
+        const text = inline.text ?? "";
+        const content = applyMarks(markedText(text, offset, marks), inline.marks);
+        offset += text.length;
+        return inline.type === "link" && inline.href ? (
+          <a key={key} href={inline.href}>
+            {content}
+          </a>
+        ) : (
+          <Fragment key={key}>{content}</Fragment>
+        );
+      })
+    : markedText(block.text ?? "", 0, marks);
   return <span data-text-block={block.id}>{content}</span>;
 }
 

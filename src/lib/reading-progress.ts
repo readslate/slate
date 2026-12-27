@@ -13,7 +13,9 @@ export async function loadReadingArticle(id: string) {
 function save(id: string, position: ReadingProgress) {
   const write = (writes.get(id) ?? Promise.resolve())
     .then(() => appApi.saveReadingProgress(id, position))
-    .catch(error => { console.error("Save reading progress:", error); });
+    .catch((error) => {
+      console.error("Save reading progress:", error);
+    });
   writes.set(id, write);
   void write.then(() => {
     if (writes.get(id) === write) writes.delete(id);
@@ -22,7 +24,12 @@ function save(id: string, position: ReadingProgress) {
 
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
 
-export function useReadingProgress(article: ArticleDTO | null, scrollRef: RefObject<HTMLDivElement | null>, typography: Typography, sidebarLayout: string) {
+export function useReadingProgress(
+  article: ArticleDTO | null,
+  scrollRef: RefObject<HTMLDivElement | null>,
+  typography: Typography,
+  sidebarLayout: string,
+) {
   const [percent, setPercent] = useState(0);
 
   const beforeReflow = useRef<() => void>(() => {});
@@ -36,9 +43,14 @@ export function useReadingProgress(article: ArticleDTO | null, scrollRef: RefObj
     const page = content;
     const { id, progress } = article;
 
-    const limit = () => Math.max(0,
-      page.getBoundingClientRect().bottom - scroll.getBoundingClientRect().top
-      + scroll.scrollTop - scroll.clientHeight);
+    const limit = () =>
+      Math.max(
+        0,
+        page.getBoundingClientRect().bottom -
+          scroll.getBoundingClientRect().top +
+          scroll.scrollTop -
+          scroll.clientHeight,
+      );
     const paint = () => {
       const end = limit();
       setPercent(end ? clamp(scroll.scrollTop / end) * 100 : 100);
@@ -58,9 +70,11 @@ export function useReadingProgress(article: ArticleDTO | null, scrollRef: RefObj
       for (const block of blocks) {
         const rect = block.getBoundingClientRect();
         if (rect.height && rect.top <= viewportTop && rect.bottom > viewportTop) {
-          return { blockId: block.dataset.textBlock ?? null,
+          return {
+            blockId: block.dataset.textBlock ?? null,
             blockFraction: clamp((viewportTop - rect.top) / rect.height),
-            fraction };
+            fraction,
+          };
         }
       }
       return { blockId: null, blockFraction: 0, fraction };
@@ -90,7 +104,10 @@ export function useReadingProgress(article: ArticleDTO | null, scrollRef: RefObj
       const rect = block ? block.getBoundingClientRect() : null;
       const end = limit();
       const position = rect?.height
-        ? scroll.scrollTop + rect.top - scroll.getBoundingClientRect().top + rect.height * blockFraction
+        ? scroll.scrollTop +
+          rect.top -
+          scroll.getBoundingClientRect().top +
+          rect.height * blockFraction
         : end * fraction;
       scroll.scrollTop = Math.min(position, end);
       observedTop = scroll.scrollTop;
@@ -107,7 +124,8 @@ export function useReadingProgress(article: ArticleDTO | null, scrollRef: RefObj
         if (document.fonts.status !== "loaded") {
           const top = observedTop;
           void document.fonts.ready.then(() => {
-            if (!cancelled && revision === current && scroll.scrollTop === top) restorePosition(anchor);
+            if (!cancelled && revision === current && scroll.scrollTop === top)
+              restorePosition(anchor);
           });
         }
       };

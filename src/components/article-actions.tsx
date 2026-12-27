@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { errorMessage } from "@/lib/api";
-import { Icon } from "./sidebar";
+import { Icon } from "./icons";
 
 export type ActionArticle = { id: string; title: string };
 
@@ -11,7 +11,13 @@ export interface ArticleActionHandlers {
   confirmDelete: (article: ActionArticle, trigger: HTMLButtonElement) => void;
 }
 
-export function ArticleActions({ article, archived, busy, moveArticle, confirmDelete }: ArticleActionHandlers & {
+export function ArticleActions({
+  article,
+  archived,
+  busy,
+  moveArticle,
+  confirmDelete,
+}: ArticleActionHandlers & {
   article: ActionArticle;
 }) {
   const id = useId();
@@ -35,11 +41,20 @@ export function ArticleActions({ article, archived, busy, moveArticle, confirmDe
     const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
     let next: number;
     switch (event.key) {
-      case "ArrowDown": next = (current + 1) % buttons.length; break;
-      case "ArrowUp": next = (current + buttons.length - 1) % buttons.length; break;
-      case "Home": next = 0; break;
-      case "End": next = buttons.length - 1; break;
-      default: return;
+      case "ArrowDown":
+        next = (current + 1) % buttons.length;
+        break;
+      case "ArrowUp":
+        next = (current + buttons.length - 1) % buttons.length;
+        break;
+      case "Home":
+        next = 0;
+        break;
+      case "End":
+        next = buttons.length - 1;
+        break;
+      default:
+        return;
     }
     event.preventDefault();
     buttons[next]?.focus();
@@ -58,26 +73,55 @@ export function ArticleActions({ article, archived, busy, moveArticle, confirmDe
 
   return (
     <div className="article-actions">
-      <button ref={trigger} type="button" className="toolbar-button size-8"
-        aria-label={`Actions for ${article.title}`} title="Article actions" aria-haspopup="menu" popoverTarget={id}
-        data-action-article={article.id} data-article-title={article.title} disabled={busy}>
-        <Icon name="more" />
+      <button
+        ref={trigger}
+        type="button"
+        className="toolbar-button size-8"
+        aria-label={`Actions for ${article.title}`}
+        title="Article actions"
+        aria-haspopup="menu"
+        popoverTarget={id}
+        data-action-article={article.id}
+        data-article-title={article.title}
+        disabled={busy}
+      >
+        <Icon name="ellipsis" />
       </button>
-      <div ref={menu} id={id} className="article-menu" role="menu" aria-label="Article actions" popover="auto"
-        onToggle={event => { if (event.newState === "open") positionMenu(); }} onKeyDown={navigateMenu}>
-        <button type="button" role="menuitem" onClick={move}>
+      <div
+        ref={menu}
+        id={id}
+        className="article-menu"
+        role="menu"
+        aria-label="Article actions"
+        tabIndex={-1}
+        popover="auto"
+        onToggle={(event) => {
+          if (event.newState === "open") positionMenu();
+        }}
+        onKeyDown={navigateMenu}
+      >
+        <button type="button" role="menuitem" onClick={() => void move()}>
           <span>{archived ? "Move to Library" : "Archive"}</span>
           <kbd aria-hidden="true">e</kbd>
         </button>
-        <button type="button" role="menuitem" className="text-red-600 dark:text-red-400" onClick={() => {
-          menu.current?.hidePopover();
-          if (trigger.current) confirmDelete(article, trigger.current);
-        }}>
+        <button
+          type="button"
+          role="menuitem"
+          className="text-red-600 dark:text-red-400"
+          onClick={() => {
+            menu.current?.hidePopover();
+            if (trigger.current) confirmDelete(article, trigger.current);
+          }}
+        >
           <span>Delete</span>
           <kbd aria-hidden="true">#</kbd>
         </button>
       </div>
-      {error && <p className="article-action-error" role="alert">{error}</p>}
+      {error && (
+        <p className="article-action-error" role="alert">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

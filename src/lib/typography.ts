@@ -21,28 +21,38 @@ export const storageKey = "readerTypography";
 
 export function readTypography(): Typography {
   try {
-    const p = JSON.parse(localStorage.getItem(storageKey) ?? "null");
-    if (!p || typeof p !== "object") return defaults;
+    const saved: unknown = JSON.parse(localStorage.getItem(storageKey) ?? "null");
+    if (!isRecord(saved)) return defaults;
+    const widthNames = Object.keys(widths) as Typography["width"][];
     return {
-      font: Object.values(families).flat().includes(p.font)
-        ? p.font
-        : defaults.font,
-      code: families.Mono.includes(p.code) ? p.code : defaults.code,
+      font: isOneOf(Object.values(families).flat(), saved.font) ? saved.font : defaults.font,
+      code: isOneOf(families.Mono, saved.code) ? saved.code : defaults.code,
       size:
-        Number.isInteger(p.size) && p.size >= 14 && p.size <= 32
-          ? p.size
+        typeof saved.size === "number" &&
+        Number.isInteger(saved.size) &&
+        saved.size >= 14 &&
+        saved.size <= 32
+          ? saved.size
           : defaults.size,
       leading:
-        typeof p.leading === "number" &&
-        Number.isInteger(p.leading * 10) &&
-        p.leading >= 1.3 &&
-        p.leading <= 2
-          ? p.leading
+        typeof saved.leading === "number" &&
+        Number.isInteger(saved.leading * 10) &&
+        saved.leading >= 1.3 &&
+        saved.leading <= 2
+          ? saved.leading
           : defaults.leading,
-      width: Object.keys(widths).includes(p.width) ? p.width : defaults.width,
-      alignment: p.alignment === "Justified" ? p.alignment : defaults.alignment,
+      width: isOneOf(widthNames, saved.width) ? saved.width : defaults.width,
+      alignment: saved.alignment === "Justified" ? saved.alignment : defaults.alignment,
     };
   } catch {
     return defaults;
   }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function isOneOf<T extends string>(options: readonly T[], value: unknown): value is T {
+  return options.some((option) => option === value);
 }

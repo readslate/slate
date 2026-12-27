@@ -26,19 +26,32 @@ export function KeyboardHelp({ onClose }: { onClose: () => void }) {
     return () => modal?.close();
   }, []);
   return (
-    <dialog ref={dialog} className="delete-article-dialog" aria-labelledby="keyboard-help-title"
-      onCancel={event => { event.preventDefault(); onClose(); }}>
-      <h2 id="keyboard-help-title" className="text-xl font-semibold">Keyboard shortcuts</h2>
+    <dialog
+      ref={dialog}
+      className="delete-article-dialog"
+      aria-labelledby="keyboard-help-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+    >
+      <h2 id="keyboard-help-title" className="text-xl font-semibold">
+        Keyboard shortcuts
+      </h2>
       <dl className="mt-4 grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-2 text-sm">
         {shortcuts.map(([key, description]) => (
           <div key={key} className="contents">
-            <dt><kbd className="rounded bg-background px-1.5 py-0.5 text-xs">{key}</kbd></dt>
+            <dt>
+              <kbd className="rounded bg-background px-1.5 py-0.5 text-xs">{key}</kbd>
+            </dt>
             <dd>{description}</dd>
           </div>
         ))}
       </dl>
       <div className="mt-5 flex justify-end">
-        <button type="button" className="toolbar-button" autoFocus onClick={onClose}>Close</button>
+        <button type="button" className="toolbar-button" autoFocus onClick={onClose}>
+          Close
+        </button>
       </div>
     </dialog>
   );

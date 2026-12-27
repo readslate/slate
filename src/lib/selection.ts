@@ -38,7 +38,8 @@ export function selectedPassage(root: HTMLElement): Passage | null {
     if (!range.intersectsNode(block)) continue;
     const part = document.createRange();
     part.selectNodeContents(block);
-    if (block.contains(range.startContainer)) part.setStart(range.startContainer, range.startOffset);
+    if (block.contains(range.startContainer))
+      part.setStart(range.startContainer, range.startOffset);
     if (block.contains(range.endContainer)) part.setEnd(range.endContainer, range.endOffset);
     const count = length(part);
     if (!count) continue;

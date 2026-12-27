@@ -1,0 +1,1301 @@
+const rows = Array.from({ length: 50 }, (_, i) => ({
+  id: String(i),
+  title: "Article " + i,
+  url: "https://example.test/" + i,
+  archived: false,
+  createdAt: new Date().toISOString(),
+  site: "example.test",
+  excerpt: "An excerpt. ".repeat(40),
+  readingTime: 5,
+}));
+const paragraph =
+  "A paragraph of sample prose for testing the width of the reading column. ".repeat(4);
+const blocks = Array.from({ length: 60 }, (_, i) => ({
+  id: String(i),
+  type: "paragraph",
+  inlines: [{ type: "text", text: paragraph }],
+}));
+blocks.push({ id: "code", type: "code", text: "long_expression".repeat(60) });
+blocks[1].inlines = [
+  { type: "text", text: "😀é", marks: ["bold"] },
+  { type: "break" },
+  { type: "link", text: "repeat", href: "https://example.test" },
+];
+const listItem = { ...blocks[1], type: "list_item", children: [blocks[2]] };
+blocks.splice(1, 2, { id: "multi-paragraph-list", type: "list", children: [listItem] });
+const headingBlocks = [
+  { id: "start", type: "heading", level: 2, text: "Setup" },
+  ...blocks,
+  {
+    id: "nested",
+    type: "quote",
+    children: [
+      {
+        id: "end",
+        type: "heading",
+        level: 3,
+        inlines: [{ type: "text", text: "Setup", marks: ["italic"] }],
+      },
+    ],
+  },
+];
+let savedHighlight;
+let savedParagraphHighlight;
+let failSave = true;
+let failDelete = true;
+let failArchive = true;
+let failArticleDelete = true;
+let failSearch = true;
+let resolveSlowSearch;
+let resolveSidebarHighlights;
+let listState = "error";
+const savedProgress = new Map();
+let fullscreen = false;
+window.isTauri = true;
+window.__TAURI_INTERNALS__ = {
+  metadata: { currentWindow: { label: "main" } },
+  invoke: async (cmd, args) => {
+    if (cmd === "plugin:window|is_fullscreen") return fullscreen;
+    if (cmd === "plugin:window|set_fullscreen") {
+      fullscreen = args.value;
+      return;
+    }
+    if (cmd === "search_articles") {
+      if (args.query === "slow")
+        return new Promise((resolve) => {
+          resolveSlowSearch = resolve;
+        });
+      if (args.query === "retry" && failSearch) {
+        failSearch = false;
+        throw "Search failed";
+      }
+      if (args.query === "phrase" || args.query === "retry")
+        return rows.filter((row) => ["1", "3"].includes(row.id));
+      return [];
+    }
+    if (cmd === "list_articles") {
+      if (listState === "error") throw "Library unavailable";
+      return listState === "empty" ? [] : rows.filter((row) => row.archived === args.archived);
+    }
+    if (cmd === "set_article_archived") {
+      if (failArchive) {
+        failArchive = false;
+        throw "Archive failed";
+      }
+      rows.find((row) => row.id === args.articleId).archived = args.archived;
+      return;
+    }
+    if (cmd === "delete_article") {
+      if (failArticleDelete) {
+        failArticleDelete = false;
+        throw "Delete failed";
+      }
+      rows.splice(
+        rows.findIndex((row) => row.id === args.articleId),
+        1,
+      );
+      return;
+    }
+    if (cmd === "save_article") {
+      if (args.url !== "https://example.test/20") throw "Unexpected URL";
+      listState = "loaded";
+      return rows[20];
+    }
+    if (cmd === "list_highlights") {
+      if (args.articleId === "1") return savedParagraphHighlight ? [savedParagraphHighlight] : [];
+      if (args.articleId === "19")
+        return new Promise((resolve) => {
+          resolveSidebarHighlights = resolve;
+        });
+      return savedHighlight && args.articleId === "20" ? [savedHighlight] : [];
+    }
+    if (cmd === "create_highlight") {
+      const { articleId, start, end } = args;
+      if (articleId === "1") {
+        const expectedEnd = "😀é".length + 1 + paragraph.length;
+        if (
+          start.blockId !== "0" ||
+          start.offset !== 0 ||
+          end.blockId !== "0" ||
+          end.offset !== expectedEnd
+        )
+          throw "Unexpected paragraph anchor " + JSON.stringify(args);
+        if (savedParagraphHighlight) throw "Duplicate paragraph request";
+        savedParagraphHighlight = {
+          id: "paragraph-mark",
+          start,
+          end,
+          selectedText: "😀é" + String.fromCharCode(10) + paragraph,
+          spans: [{ blockId: "0", start: 0, end: expectedEnd }],
+        };
+        return savedParagraphHighlight;
+      }
+      if (
+        articleId !== "20" ||
+        start.blockId !== "1" ||
+        start.offset !== 5 ||
+        end.blockId !== "2" ||
+        end.offset !== 1
+      )
+        throw "Unexpected anchor " + JSON.stringify(args);
+      if (failSave) {
+        failSave = false;
+        throw "Please retry";
+      }
+      savedHighlight = {
+        id: "mark",
+        start,
+        end,
+        selectedText: "repeat\\n\\nA",
+        spans: [
+          { blockId: "1", start: 5, end: 11 },
+          { blockId: "2", start: 0, end: 1 },
+        ],
+      };
+      return savedHighlight;
+    }
+    if (cmd === "delete_highlight") {
+      if (args.highlightId !== "mark" || args.articleId !== "20") throw "Unexpected deletion";
+      if (failDelete) {
+        failDelete = false;
+        throw "Could not delete. Try again.";
+      }
+      savedHighlight = null;
+      return;
+    }
+    if (cmd === "save_reading_progress") {
+      savedProgress.set(args.articleId, args.progress);
+      return;
+    }
+    if (cmd === "get_article") {
+      const row = rows.find((row) => row.id === args.id);
+      if (!row || row.id === "24") throw "Article not found";
+      return {
+        ...row,
+        description: row.id === "21" ? "A source subtitle." : "",
+        publisher: row.id === "21" ? "Journal" : "",
+        publishedAt: row.id === "21" ? "2026-01-01T12:00:00Z" : null,
+        readingTimeSeconds: 300,
+        progress: savedProgress.get(row.id) ?? null,
+        document: ["7", "8", "21"].includes(row.id)
+          ? null
+          : {
+              blocks:
+                row.id === "19"
+                  ? headingBlocks
+                  : row.id === "1"
+                    ? [
+                        {
+                          ...blocks[0],
+                          inlines: [
+                            { type: "text", text: "😀é", marks: ["bold"] },
+                            { type: "break" },
+                            ...blocks[0].inlines,
+                          ],
+                        },
+                        ...blocks.slice(1),
+                      ]
+                    : blocks,
+            },
+        contentHtml: "<p>Legacy text</p>".repeat(row.id === "7" ? 100 : 1),
+      };
+    }
+  },
+};
+(async () => {
+  const find = (selector) => document.querySelector(selector);
+  const frame = () => new Promise(requestAnimationFrame);
+  const wait = async (predicate) => {
+    const deadline = performance.now() + 4000;
+    while (!predicate()) {
+      if (performance.now() > deadline)
+        throw Error("Timed out waiting for " + predicate.toString() + " at " + innerWidth);
+      await frame();
+    }
+  };
+  const check = (ok, message) => {
+    if (!ok) throw Error(message);
+  };
+  const link = (id) => find('[data-article-id="' + id + '"]');
+  const visible = (element) => !!element.getClientRects().length;
+  const button = (text) =>
+    [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === text);
+  const back = () => find('.reader-toolbar button[aria-label^="Back to "]');
+  const sidebarToggle = (name) => find('[data-sidebar-toggle="' + name + '"]');
+  const press = (key, options = {}) =>
+    (document.activeElement || document.body).dispatchEvent(
+      new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options }),
+    );
+  const addShortcut = (options = {}) => press("k", { ctrlKey: true, ...options });
+  const themeShortcut = (options = {}) => press("D", { altKey: true, shiftKey: true, ...options });
+  const darkTheme = () => document.documentElement.classList.contains("dark");
+  const urlField = () => find('[role="dialog"][aria-label="Add article"] input[type=url]');
+  const openAddWithShortcut = async () => {
+    check(!addShortcut(), "Ctrl+K prevents the default key action");
+    await wait(() => urlField());
+    check(
+      document.activeElement === urlField(),
+      "Add article focuses the URL from " + location.pathname,
+    );
+  };
+  const typeIn = (field, text) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, text);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const wide = innerWidth >= 960;
+  await wait(() => button("Retry"));
+  if (location.pathname !== "/") {
+    await wait(() => find("article pre"));
+    back().click();
+    await wait(() => location.pathname === "/" && !back());
+  }
+  const pane = find(".library-pane");
+  const rail = find(".app-rail");
+  const libraryLink = rail.querySelector('a[aria-label="Library"]');
+  const railAdd = rail.querySelector('button[aria-label="Add article"]');
+  const themeButton = rail.querySelector(".theme-toggle");
+  const initialTheme = darkTheme();
+  check(
+    themeButton.getAttribute("aria-keyshortcuts") === "Alt+Shift+D" &&
+      themeButton.title.includes("Alt+Shift+D"),
+    "The theme button advertises Alt+Shift+D",
+  );
+  check(themeShortcut({ ctrlKey: true }), "A chord with extra modifiers is left alone");
+  themeShortcut({ repeat: true });
+  await frame();
+  check(darkTheme() === initialTheme, "Modified and held chords leave the theme alone");
+  window.webkit.messageHandlers.key.postMessage("Alt+Shift+D");
+  await wait(() => darkTheme() !== initialTheme);
+  check(
+    localStorage.getItem("theme") === (initialTheme ? "light" : "dark"),
+    "Alt+Shift+D persists the theme",
+  );
+  themeButton.click();
+  await wait(() => darkTheme() === initialTheme);
+  check(libraryLink.getAttribute("aria-current") === "location", "Library is current on home");
+  check(
+    visible(rail) && visible(pane) && !find(".reader-pane"),
+    "Library opens without a reader pane",
+  );
+  const homeWidth = pane.offsetWidth;
+  const railWidth = rail.offsetWidth;
+  const compact = innerWidth < 640;
+  check(
+    compact ? homeWidth === innerWidth : homeWidth + railWidth === innerWidth,
+    "The collection fills the area beside or below the navigation",
+  );
+  check(
+    visible(libraryLink.querySelector("span")) !== compact,
+    "Navigation labels collapse on narrow windows",
+  );
+  check(
+    getComputedStyle(find(".collection-header h1")).fontFamily.includes("Inter"),
+    "Collection chrome uses Inter",
+  );
+  listState = "empty";
+  button("Retry").click();
+  await wait(() => button("Add your first article"));
+  railAdd.focus();
+  addShortcut({ repeat: true });
+  check(
+    addShortcut({ shiftKey: true }) &&
+      addShortcut({ altKey: true }) &&
+      addShortcut({ metaKey: true }) &&
+      addShortcut({ isComposing: true }),
+    "Modified and composing chords are left alone",
+  );
+  await frame();
+  check(!urlField(), "A repeated or modified chord cannot open Add article");
+  await openAddWithShortcut();
+  const input = urlField();
+  typeIn(input, "https://example.test/20");
+  await wait(() => !button("Save article").disabled);
+  check(
+    !addShortcut({ repeat: true }) && !addShortcut(),
+    "Ctrl+K is consumed while Add article is open",
+  );
+  await frame();
+  check(
+    urlField() === input && input.value === "https://example.test/20",
+    "Repeated Ctrl+K keeps the URL draft",
+  );
+  window.webkit.messageHandlers.key.postMessage("Return");
+  await wait(() => link(20) && !urlField() && document.activeElement === railAdd);
+  const excerpt = link(20).querySelector("p:last-child");
+  const lineHeight = parseFloat(getComputedStyle(excerpt).lineHeight);
+  check(Math.abs(excerpt.offsetHeight - 2 * lineHeight) <= 1, "Long descriptions occupy two lines");
+  if (
+    (innerWidth === 960 || innerWidth === 390) !==
+    document.documentElement.classList.contains("dark")
+  ) {
+    find(".theme-toggle").click();
+    await frame();
+  }
+  link(20).click();
+  await wait(() => find("article pre"));
+  check(!find("[data-html-reader-note]"), "Structured articles omit the HTML warning");
+  const articleHeader = find(".reader-page header");
+  check(
+    articleHeader.textContent.includes("example.test") &&
+      articleHeader.textContent.includes("Saved "),
+    "Reader falls back to site and labels its saved date",
+  );
+  check(
+    !articleHeader.textContent.includes("An excerpt."),
+    "List excerpt does not become a reader subtitle",
+  );
+  await document.fonts.ready;
+  const prose = find(".reader-content p");
+  const selection = getSelection();
+  selection.selectAllChildren(prose);
+  const selectionColor = getComputedStyle(prose, "::selection").backgroundColor;
+  const dark = document.documentElement.classList.contains("dark");
+  const background = (element) => getComputedStyle(element).backgroundColor;
+  check(
+    background(rail) !== background(pane) && background(pane) === background(find(".reader-pane")),
+    "Collection and reader share a surface distinct from navigation",
+  );
+  check(
+    background(libraryLink) === background(link(20)) && background(link(20)) !== background(pane),
+    "Current collection and article use the same distinct selection fill",
+  );
+  check(
+    parseFloat(getComputedStyle(link(20).closest("ul")).rowGap) > 0 &&
+      getComputedStyle(link(20).closest("li")).borderBottomWidth === "0px",
+    "Library rows use spacing between entries",
+  );
+  check(
+    getComputedStyle(find(".reader-toolbar")).borderBottomWidth === "1px" &&
+      getComputedStyle(articleHeader).borderBottomWidth === "0px",
+    "Only the toolbar has a divider",
+  );
+  check(selection.toString().trim() === paragraph.trim(), "Article paragraph is selected");
+  check(
+    selectionColor === (dark ? "rgb(52, 94, 148)" : "rgb(181, 214, 255)"),
+    "Article selection uses its theme blue",
+  );
+  selection.removeAllRanges();
+  await frame();
+  const anchor = find('[data-text-block="1"] a');
+  const readerScroll = find(".reader-scroll");
+  const hasOutline = (element) => getComputedStyle(element).outlineStyle !== "none";
+  anchor.scrollIntoView({ block: "center" });
+  readerScroll.focus({ preventScroll: true });
+  await frame();
+  selection.setBaseAndExtent(find('[data-text-block="2"]').firstChild, 1, anchor.firstChild, 0);
+  await wait(() => button("Highlight") && !button("Highlight").disabled);
+  button("Highlight").click();
+  await wait(() => find('[role="alert"]'));
+  check(find('[role="alert"]').textContent === "Please retry", "Save failure is visible");
+  check(!selection.isCollapsed, "Failed save retains selection");
+  window.webkit.messageHandlers.key.postMessage("Tab");
+  await wait(() => document.activeElement === button("Highlight"));
+  window.webkit.messageHandlers.key.postMessage("Return");
+  await wait(() => find("article a mark") && !button("Highlight"));
+  check(find("article a mark").textContent === "repeat", "Marked link keeps its text");
+  back().click();
+  await wait(() => !back());
+  link(20).click();
+  await wait(() => find("article a mark"));
+  const mark = find("article mark");
+  mark.scrollIntoView({ block: "center" });
+  await frame();
+  selection.selectAllChildren(mark);
+  await frame();
+  check(!button("Highlight") && !find(".highlight-trash"), "Selecting marked text shows no action");
+
+  const contextClick = (element) =>
+    !element.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        button: 2,
+        clientX: element.getBoundingClientRect().left + 1,
+        clientY: element.getBoundingClientRect().top + 1,
+      }),
+    );
+  check(!contextClick(find(".reader-content p")), "Plain text keeps its context menu");
+  check(contextClick(mark), "Saved mark handles the context menu");
+  await wait(() => find(".highlight-trash"));
+  check(!button("Highlight") && !selection.rangeCount, "Trash replaces selection actions");
+  window.webkit.messageHandlers.key.postMessage("Escape");
+  await wait(() => !find(".highlight-trash"));
+  check(document.activeElement === mark, "Escape returns focus to the mark");
+
+  const actionsButton = find('.reader-toolbar button[aria-haspopup="menu"]');
+  check(
+    sidebarToggle("highlights") &&
+      actionsButton.closest(".article-actions").nextElementSibling === sidebarToggle("highlights"),
+    "Highlights toggle follows the article actions",
+  );
+  sidebarToggle("highlights").click();
+  await wait(() => find(".highlight-panel"));
+  check(!visible(pane) && !visible(rail), "Highlights belong to the standalone reader");
+  check(
+    getComputedStyle(find(".highlight-panel")).position === (wide ? "relative" : "absolute"),
+    "Highlights use a right sidebar on wide windows and an overlay on narrow ones",
+  );
+  const openProgress = find(".reader-progress").getBoundingClientRect();
+  check(
+    Math.abs(openProgress.left) < 1 && Math.abs(openProgress.right - innerWidth) < 1,
+    "Reading progress spans the full window with a sidebar open",
+  );
+  if (!wide) {
+    check(
+      Number(getComputedStyle(find(".reader-progress")).zIndex) >
+        Number(getComputedStyle(find(".highlight-panel")).zIndex),
+      "Reading progress stays above overlay sidebars",
+    );
+  }
+  const highlightPanelRect = find(".highlight-panel").getBoundingClientRect();
+  check(
+    Math.abs(highlightPanelRect.top) < 1 && Math.abs(highlightPanelRect.bottom - innerHeight) < 1,
+    "Highlights panel spans the full reader height",
+  );
+  if (wide) {
+    check(
+      find(".reader-toolbar-shell").getBoundingClientRect().right <= highlightPanelRect.left + 1 &&
+        find(".reader-main").getBoundingClientRect().right <= highlightPanelRect.left + 1,
+      "The top bar and article shrink beside the highlights sidebar",
+    );
+    const resizer = find(".sidebar-resizer");
+    const panelWidth = () => find(".highlight-panel").getBoundingClientRect().width;
+    check(
+      resizer &&
+        resizer.getAttribute("role") === "separator" &&
+        resizer.getAttribute("aria-valuemin") === "316" &&
+        resizer.getAttribute("aria-valuemax") === "542",
+      "Highlights sidebar exposes a bounded resize separator",
+    );
+    resizer.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await wait(() => Math.abs(panelWidth() - 360) < 1);
+    check(
+      resizer.getAttribute("aria-valuenow") === "360",
+      "Double-click resets the highlights width",
+    );
+    resizer.focus();
+    press("ArrowRight");
+    await wait(() => Math.abs(panelWidth() - 344) < 1);
+    check(
+      resizer.getAttribute("aria-valuenow") === "344",
+      "Arrow keys narrow the highlights sidebar",
+    );
+    press("ArrowLeft");
+    await wait(() => Math.abs(panelWidth() - 360) < 1);
+    const pointer = (type, x) =>
+      resizer.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          pointerId: 1,
+          pointerType: "mouse",
+          clientX: x,
+          clientY: 120,
+        }),
+      );
+    pointer("pointerdown", 500);
+    pointer("pointermove", 100);
+    await wait(() => Math.abs(panelWidth() - 542) < 1);
+    pointer("pointerup", 100);
+    check(
+      resizer.getAttribute("aria-valuenow") === "542",
+      "Dragging stops at the maximum highlights width",
+    );
+    pointer("pointerdown", 500);
+    pointer("pointermove", 602);
+    await wait(() => Math.abs(panelWidth() - 440) < 1);
+    pointer("pointerup", 602);
+    check(
+      resizer.getAttribute("aria-valuenow") === "440",
+      "Dragging resizes the highlights sidebar",
+    );
+    check(localStorage.getItem("readerHighlightsWidth") === "440", "Highlights width persists");
+    pointer("pointerdown", 500);
+    pointer("pointermove", 900);
+    await wait(() => Math.abs(panelWidth() - 316) < 1);
+    pointer("pointerup", 900);
+    check(
+      resizer.getAttribute("aria-valuenow") === "316",
+      "Dragging stops at the minimum highlights width",
+    );
+    resizer.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await wait(() => Math.abs(panelWidth() - 360) < 1);
+  } else {
+    check(!visible(find(".sidebar-resizer")), "Sidebar resizing is unavailable in overlay mode");
+  }
+  find(".highlight-quote").click();
+  check(document.activeElement.matches("mark"), "Jump focuses marked text");
+  if (!wide) {
+    await wait(() => !find(".highlight-panel"));
+    sidebarToggle("highlights").click();
+    await wait(() => find(".highlight-panel"));
+  }
+  sidebarToggle("highlights").click();
+  await wait(() => !find(".highlight-panel"));
+  const nextMark = find('[data-text-block="2"] mark');
+  nextMark.scrollIntoView({ block: "center" });
+  await frame();
+  check(contextClick(nextMark), "Any fragment of a highlight opens its trash action");
+  await wait(() => find(".highlight-trash"));
+  const trash = find(".highlight-trash");
+  trash.click();
+  await wait(() => find(".highlight-feedback")?.textContent === "Could not delete. Try again.");
+  check(
+    find("mark") && find(".highlight-trash") === trash,
+    "Delete failure keeps the mark and allows retry",
+  );
+  trash.click();
+  await wait(() => !find("mark") && !find(".highlight-trash"));
+  sidebarToggle("highlights").click();
+  await wait(() => find(".highlight-panel")?.textContent.includes("No highlights yet."));
+  sidebarToggle("highlights").click();
+  await wait(() => !find(".highlight-panel"));
+  const scroll = find(".reader-scroll");
+  check(
+    libraryLink.getAttribute("aria-current") === "location" &&
+      link(20).getAttribute("aria-current") === "page",
+    "Library and selected article are both current",
+  );
+  check(
+    find(".reader-pane").offsetWidth === innerWidth && !visible(pane) && !visible(rail),
+    "The reader takes the full window at every width",
+  );
+  check(scroll.scrollWidth === scroll.clientWidth, "Wide code contained within article");
+  if (wide) {
+    const passage = find('[data-text-block="10"]');
+    const atPassage = () => {
+      const top = scroll.getBoundingClientRect().top;
+      const box = passage.getBoundingClientRect();
+      return box.top < top && box.bottom > top;
+    };
+    scroll.scrollTop +=
+      passage.getBoundingClientRect().top - scroll.getBoundingClientRect().top + 8;
+    await frame();
+    check(atPassage(), "The test passage is at the top of the reader");
+    sidebarToggle("highlights").click();
+    await wait(() => find(".highlight-panel"));
+    check(atPassage(), "Opening the Highlights sidebar keeps the same passage in view");
+    const resizeHandle = find(".sidebar-resizer");
+    const passageWidth = find(".highlight-panel").getBoundingClientRect().width;
+    resizeHandle.focus();
+    press("ArrowLeft");
+    await wait(
+      () =>
+        Math.abs(
+          find(".highlight-panel").getBoundingClientRect().width - Math.min(542, passageWidth + 16),
+        ) < 1,
+    );
+    check(atPassage(), "Resizing the Highlights sidebar keeps the same passage in view");
+    press("ArrowRight");
+    await wait(
+      () => Math.abs(find(".highlight-panel").getBoundingClientRect().width - passageWidth) < 1,
+    );
+    check(atPassage(), "Restoring the Highlights sidebar width keeps the same passage in view");
+    sidebarToggle("highlights").click();
+    await wait(() => !find(".highlight-panel"));
+    check(atPassage(), "Closing the Highlights sidebar keeps the same passage in view");
+  }
+  const toolbarShell = () => find(".reader-toolbar-shell");
+  const progressBar = find(".reader-progress");
+  const checkProgressAboveToolbar = () => {
+    const rect = progressBar.getBoundingClientRect();
+    check(
+      Math.abs(
+        progressBar.getBoundingClientRect().top - toolbarShell().getBoundingClientRect().top,
+      ) < 1 &&
+        Number(getComputedStyle(progressBar).zIndex) >
+          Number(getComputedStyle(toolbarShell()).zIndex),
+      "Reading progress stays above the toolbar at the top of the viewport",
+    );
+    check(
+      Math.abs(rect.left) < 1 && Math.abs(rect.right - innerWidth) < 1,
+      "Reading progress spans the full reader width",
+    );
+  };
+  scroll.focus({ preventScroll: true });
+  scroll.scrollTop = 0;
+  await frame();
+  await wait(() => toolbarShell().dataset.retracted === "false");
+  checkProgressAboveToolbar();
+  scroll.scrollTop = scroll.scrollHeight;
+  await wait(() => toolbarShell().dataset.retracted === "true");
+  check(
+    scroll.scrollTop > 0 && toolbarShell().getBoundingClientRect().top >= 0,
+    "Toolbar stays at the top edge",
+  );
+  const isToolbarHidden = () =>
+    find(".reader-toolbar").getBoundingClientRect().bottom <=
+    toolbarShell().getBoundingClientRect().top + 1;
+  if (matchMedia("(hover: hover)").matches) {
+    window.webkit.messageHandlers.motion.postMessage("100,100");
+    await wait(isToolbarHidden);
+    window.webkit.messageHandlers.motion.postMessage("100,3");
+    await wait(() => !isToolbarHidden());
+    checkProgressAboveToolbar();
+    window.webkit.messageHandlers.motion.postMessage("100,100");
+    await wait(isToolbarHidden);
+  }
+  back().focus();
+  await wait(() => !isToolbarHidden());
+  scroll.focus({ preventScroll: true });
+  scroll.scrollTop -= 50;
+  await wait(() => toolbarShell().dataset.retracted === "false" && !isToolbarHidden());
+  scroll.scrollTop = scroll.scrollHeight;
+  await wait(() => toolbarShell().dataset.retracted === "true");
+  if (wide) {
+    const top = find("article pre").getBoundingClientRect().top;
+    const focusTheme = darkTheme();
+    themeShortcut();
+    await wait(() => darkTheme() !== focusTheme);
+    check(
+      document.activeElement === scroll && !visible(rail),
+      "Theme shortcut preserves reader focus",
+    );
+    themeShortcut();
+    await wait(() => darkTheme() === focusTheme);
+    await openAddWithShortcut();
+    window.webkit.messageHandlers.key.postMessage("Escape");
+    await wait(() => !urlField() && document.activeElement === scroll);
+    check(!visible(pane) && location.pathname === "/read/20", "Add article preserves the reader");
+    press("F11");
+    await wait(() => fullscreen);
+    getSelection().selectAllChildren(find(".reader-content p"));
+    press("Escape");
+    check(
+      getSelection().isCollapsed && fullscreen,
+      "Escape clears selection before exiting fullscreen",
+    );
+    press("Escape");
+    await wait(() => !fullscreen);
+    check(location.pathname === "/read/20", "Escape exits fullscreen and keeps the article open");
+    check(
+      Math.abs(find("article pre").getBoundingClientRect().top - top) < 2,
+      "Toolbar visibility preserves the passage",
+    );
+    back().click();
+    await wait(() => visible(pane));
+    link(21).click();
+    await wait(() => find("article")?.textContent.includes("Legacy text"));
+    check(
+      !find(".reader-scroll").scrollTop && !sidebarToggle("highlights"),
+      "Legacy article opens at its beginning",
+    );
+    check(
+      find("[data-html-reader-note]")?.textContent.includes("highlighting is unavailable"),
+      "HTML fallback explains missing highlights",
+    );
+    const fallbackText = find(".reader-content p");
+    getSelection().selectAllChildren(fallbackText);
+    check(
+      getSelection().toString().includes("Legacy text") && !button("Highlight"),
+      "HTML fallback supports selection",
+    );
+    getSelection().removeAllRanges();
+    check(
+      find(".reader-page header").textContent.includes("A source subtitle.") &&
+        find(".reader-page header").textContent.includes("Journal") &&
+        !find(".reader-page header").textContent.includes("Saved "),
+      "Reader shows source subtitle, publisher, and publication date",
+    );
+    check(link(21).getAttribute("aria-current") === "page", "Selected row");
+  }
+  const selected = wide ? 21 : 20;
+  back().focus();
+  window.webkit.messageHandlers.key.postMessage("Return");
+  await wait(() => location.pathname === "/" && document.activeElement === link(selected));
+  check(
+    visible(rail) && visible(pane) && !find(".reader-pane"),
+    "Back returns to the standalone library",
+  );
+  check(pane.offsetWidth === homeWidth, "Back restores collection geometry");
+  const bounds = link(selected).getBoundingClientRect();
+  check(
+    bounds.top >= -1 && bounds.bottom <= innerHeight + 1,
+    `Selected row visible in overview (${bounds.top}, ${bounds.bottom} of ${innerHeight}, list ${find(".library-scroll").scrollTop})`,
+  );
+  history.back();
+  await wait(() => find("article"));
+  history.forward();
+  await wait(() => location.pathname === "/" && !find("article"));
+  link(24).click();
+  await wait(() => find(".reader-page")?.textContent.includes("Article not found"));
+  back().click();
+  await wait(() => location.pathname === "/" && !back());
+
+  const readerActions = () => find('.reader-toolbar button[aria-haspopup="menu"]');
+  const rowActions = (id) => link(id)?.parentElement.querySelector('button[aria-haspopup="menu"]');
+  const menu = () => find(".article-menu:popover-open");
+  const choose = (text) =>
+    [...menu().querySelectorAll("button")]
+      .find((b) => b.querySelector("span").textContent === text)
+      .click();
+  const openMenu = async (trigger) => {
+    trigger.focus({ preventScroll: true });
+    trigger.click();
+    await wait(() => menu()?.contains(document.activeElement));
+  };
+  link(21).click();
+  await wait(() => readerActions());
+  check(
+    !sidebarToggle("highlights") && visible(readerActions()),
+    "Legacy reader has article actions",
+  );
+  await openMenu(readerActions());
+  check(back().title === "Back to Library", "Back tooltip names the destination");
+  check(
+    [...menu().querySelectorAll("kbd")].map((key) => key.textContent).join(" ") === "e #",
+    "Article menu shows archive and delete keys",
+  );
+  window.webkit.messageHandlers.key.postMessage("Down");
+  await wait(() => document.activeElement.querySelector("span")?.textContent === "Delete");
+  window.webkit.messageHandlers.key.postMessage("Escape");
+  await wait(() => !menu());
+  check(document.activeElement === readerActions(), "Escape returns to the menu trigger");
+  await openMenu(readerActions());
+  choose("Archive");
+  await wait(() => find(".article-action-error")?.textContent === "Archive failed");
+  check(location.pathname === "/read/21", "Failed move keeps article open");
+  await openMenu(readerActions());
+  choose("Archive");
+  await wait(() => location.pathname === "/" && !link(21));
+  rail.querySelector('[aria-label="Archive"]').click();
+  await wait(() => location.pathname === "/archive" && link(21));
+  link(21).click();
+  await wait(() => location.pathname === "/archive/read/21" && readerActions());
+  await openMenu(readerActions());
+  choose("Move to Library");
+  await wait(() => location.pathname === "/archive" && !link(21));
+  libraryLink.click();
+  await wait(() => link(21));
+
+  link(22).scrollIntoView({ block: "center" });
+  await openMenu(rowActions(22));
+  choose("Archive");
+  await wait(() => !link(22));
+  history.pushState(null, "", "/read/22");
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  await wait(() => location.pathname === "/archive/read/22" && readerActions());
+  check(back().title === "Back to Archive", "Archived reader Back names Archive");
+  back().click();
+  await wait(() => location.pathname === "/archive" && document.activeElement === link(22));
+  libraryLink.click();
+  await wait(() => link(21));
+
+  await openMenu(rowActions(21));
+  choose("Delete");
+  await wait(() => find("dialog[open]"));
+  check(
+    document.activeElement === button("Cancel") &&
+      find("dialog").textContent.includes("Article 21"),
+    "Delete confirmation names the article and focuses Cancel",
+  );
+  button("Cancel").click();
+  await wait(() => !find("dialog[open]"));
+  check(document.activeElement === rowActions(21), "Cancel restores focus and keeps the row");
+  link(21).click();
+  await wait(() => readerActions());
+  await openMenu(readerActions());
+  choose("Delete");
+  await wait(() => button("Delete article"));
+  button("Delete article").click();
+  await wait(() => find('dialog [role="alert"]')?.textContent === "Delete failed");
+  check(location.pathname === "/read/21", "Delete failure keeps the reader and confirmation");
+  button("Delete article").click();
+  await wait(() => location.pathname === "/" && !link(21) && !find("dialog[open]"));
+  await wait(() => document.activeElement === link(22) || document.activeElement === link(23));
+
+  const libraryScroll = find(".library-scroll");
+  libraryScroll.focus();
+  check(
+    document.activeElement === libraryScroll && !hasOutline(libraryScroll),
+    "The library scroll pane can take focus without a full-pane outline",
+  );
+  press("k");
+  check(document.activeElement === link(49), "k enters the list at the last row");
+  find(".library-scroll").focus();
+  press("j");
+  check(document.activeElement === link(0), "j enters the list at the first row");
+  press("k");
+  check(document.activeElement === link(0), "k stops at the first row");
+  press("j", { repeat: true });
+  check(document.activeElement === link(1), "Held j advances the focused row");
+  window.webkit.messageHandlers.key.postMessage("k");
+  await wait(() => document.activeElement === link(0));
+  window.webkit.messageHandlers.key.postMessage("j");
+  await wait(() => document.activeElement === link(1));
+  const focusColor = darkTheme() ? "rgb(154, 156, 162)" : "rgb(106, 108, 113)";
+  check(
+    hasOutline(link(1)) && getComputedStyle(link(1)).outlineColor === focusColor,
+    "Focused library rows retain a neutral indicator",
+  );
+  window.webkit.messageHandlers.key.postMessage("Tab");
+  await wait(() => document.activeElement === rowActions(1));
+  check(
+    hasOutline(rowActions(1)) && getComputedStyle(rowActions(1)).outlineColor === focusColor,
+    "Focused buttons use the same neutral indicator",
+  );
+  link(1).focus();
+  press("?", { shiftKey: true });
+  await wait(() => find("dialog[open]")?.textContent.includes("Keyboard shortcuts"));
+  check(
+    find("dialog[open]").textContent.includes("Move between Contents or Highlights items"),
+    "Keyboard help describes sidebar navigation",
+  );
+  check(
+    [...find("dialog[open]").querySelectorAll("kbd")].some((key) => key.textContent === "Ctrl+K"),
+    "Keyboard help lists Ctrl+K",
+  );
+  check(
+    [...find("dialog[open]").querySelectorAll("kbd")].some(
+      (key) => key.textContent === "Alt+Shift+D",
+    ),
+    "Keyboard help lists Alt+Shift+D",
+  );
+  check(addShortcut(), "Keyboard help keeps ownership of its keys");
+  window.webkit.messageHandlers.key.postMessage("Escape");
+  await wait(() => !find("dialog[open]"));
+  check(!urlField() && document.activeElement === link(1), "Help restores focus");
+  press("#", { shiftKey: true });
+  await wait(() => find("dialog[open]")?.textContent.includes("Article 1"));
+  check(document.activeElement === button("Cancel"), "Keyboard delete focuses Cancel");
+  check(addShortcut(), "Delete confirmation keeps ownership of its keys");
+  press("e");
+  button("Cancel").click();
+  await wait(() => !find("dialog[open]"));
+  check(!urlField() && document.activeElement === link(1), "Cancel returns to the row");
+  press("Enter");
+  await wait(() => location.pathname === "/read/1" && readerActions());
+  const openedViewport = find(".reader-scroll");
+  check(
+    document.activeElement === openedViewport,
+    "Opening with Enter focuses the article viewport",
+  );
+  const currentParagraph = () => find(".reader-content p[data-reader-current]");
+  const initialParagraph = currentParagraph();
+  check(initialParagraph, "Opening a structured article marks a paragraph");
+  press("j");
+  check(
+    currentParagraph() !== initialParagraph && document.activeElement === openedViewport,
+    "j changes the marked paragraph while the viewport keeps focus",
+  );
+  press("k");
+  check(currentParagraph() === initialParagraph, "k returns to the previous paragraph");
+  press("h", { repeat: true });
+  check(!savedParagraphHighlight, "Held h does not start a highlight request");
+  window.webkit.messageHandlers.key.postMessage("h");
+  await wait(() => initialParagraph.querySelector('mark[data-highlight-id="paragraph-mark"]'));
+  check(
+    document.activeElement === openedViewport && getSelection().isCollapsed,
+    "Highlighting the paragraph keeps reader focus and avoids a text selection",
+  );
+  await openAddWithShortcut();
+  window.webkit.messageHandlers.key.postMessage("Escape");
+  await wait(() => !urlField() && document.activeElement === openedViewport);
+  check(location.pathname === "/read/1", "Escape dismisses Add article without closing the reader");
+  getSelection().selectAllChildren(find(".reader-content p"));
+  press("e");
+  press("#", { shiftKey: true });
+  check(
+    !find("dialog[open]") && location.pathname === "/read/1",
+    "Reading selection owns its keys",
+  );
+  getSelection().removeAllRanges();
+  await openMenu(readerActions());
+  press("e");
+  press("#", { shiftKey: true });
+  check(addShortcut(), "Open article menu keeps ownership of Ctrl+K");
+  await frame();
+  check(menu() && !find("dialog[open]") && !urlField(), "Open menu owns its keys");
+  window.webkit.messageHandlers.key.postMessage("Escape");
+  await wait(() => !menu());
+  press("Escape");
+  await wait(() => location.pathname === "/" && document.activeElement === link(1));
+  press("e");
+  await wait(() => !link(1));
+  rail.querySelector('[aria-label="Archive"]').click();
+  await wait(() => location.pathname === "/archive" && link(1));
+  link(1).focus();
+  window.webkit.messageHandlers.key.postMessage("Ctrl+k");
+  await wait(() => urlField() && document.activeElement === urlField());
+  button("Cancel").click();
+  await wait(() => !urlField() && document.activeElement === link(1));
+  check(location.pathname === "/archive", "Add article preserves Archive");
+  press("Enter");
+  await wait(() => location.pathname === "/archive/read/1" && readerActions());
+  press("e");
+  await wait(() => location.pathname === "/archive" && !link(1));
+  libraryLink.click();
+  await wait(() => link(1));
+  check(
+    railAdd.title === "Add article (Ctrl+K)" &&
+      railAdd.getAttribute("aria-keyshortcuts") === "Control+K",
+    "The Add article button advertises Ctrl+K",
+  );
+  railAdd.click();
+  await wait(() => urlField() && document.activeElement === urlField());
+  press("e");
+  press("#", { shiftKey: true });
+  check(!find("dialog[open]") && link(1), "Typing keys in Add Article leaves articles alone");
+  button("Cancel").click();
+  await wait(() => !urlField());
+  rows.find((row) => row.id === "3").archived = true;
+  press("/");
+  const field = () => find('input[aria-label="Search saved articles"]');
+  await wait(() => field() && document.activeElement === field());
+  const searchFor = (text) => typeIn(field(), text);
+  searchFor("slow");
+  await wait(() => resolveSlowSearch);
+  searchFor("phrase");
+  await wait(() => link(1) && link(3) && !link(0));
+  resolveSlowSearch([rows[0]]);
+  await frame();
+  check(!link(0), "A late search response cannot replace the latest results");
+  check(link(3).textContent.includes("Archived"), "Archived result is labeled");
+  await openAddWithShortcut();
+  window.webkit.messageHandlers.key.postMessage("Escape");
+  await wait(() => !urlField() && document.activeElement === field());
+  check(field().value === "phrase", "Add article preserves the search query");
+  press("Enter");
+  check(document.activeElement === link(1), "Enter in the search field focuses the first result");
+  press("j");
+  check(document.activeElement === link(3), "j navigates search results");
+  press("Enter");
+  await wait(() => location.pathname === "/archive/read/3" && readerActions());
+  check(
+    field().value === "phrase" && !visible(pane),
+    "Opening a result preserves the query offscreen",
+  );
+  press("Escape");
+  await wait(() => location.pathname === "/archive" && document.activeElement === link(3));
+  press("e");
+  await wait(
+    () => !link(3)?.textContent.includes("Archived") && link(3)?.getAttribute("href") === "/read/3",
+  );
+  field().focus();
+  searchFor("missing");
+  await wait(() => find(".library-list").textContent.includes("No matching articles."));
+  searchFor("retry");
+  await wait(() => find('.library-list [role="alert"]')?.textContent === "Search failed");
+  button("Retry").click();
+  await wait(() => link(3));
+  link(3).click();
+  await wait(() => location.pathname === "/read/3" && readerActions());
+  press("/");
+  await wait(
+    () => location.pathname === "/" && visible(pane) && document.activeElement === field(),
+  );
+  check(
+    field().value === "retry",
+    "Search from the reader returns to the collection and restores the query",
+  );
+  field().focus();
+  press("Escape");
+  await wait(() => !field());
+  const progress = () => Number(find(".reader-progress")?.getAttribute("aria-valuenow"));
+  for (const id of ["6", "7"]) {
+    if (location.pathname !== "/") {
+      libraryLink.click();
+      await wait(() => location.pathname === "/" && link(id));
+    }
+    link(id).click();
+    await wait(() => find(".reader-page article") || find("article .reader-content"));
+    const reading = find(".reader-scroll");
+    check(
+      document.activeElement === reading,
+      "Structured and legacy articles open with viewport focus",
+    );
+    if (id === "7") {
+      const initial = currentParagraph();
+      check(initial, "Legacy HTML paragraphs get a navigation indicator");
+      press("j");
+      check(currentParagraph() !== initial, "Legacy HTML paragraphs support j navigation");
+      press("k");
+      check(currentParagraph() === initial, "Legacy HTML paragraphs support k navigation");
+    }
+    await document.fonts.ready;
+    const anchor = find('[data-text-block="10"]');
+    const position =
+      id === "6"
+        ? anchor.getBoundingClientRect().top - reading.getBoundingClientRect().top + 5
+        : 540;
+    reading.scrollTop = position;
+    await wait(() => progress() > 0);
+    const appearance = find('button[aria-label="Appearance"]');
+    appearance.click();
+    await wait(() => find(".appearance:popover-open"));
+    const popup = find(".appearance");
+    check(
+      popup.getBoundingClientRect().left >= 0 && popup.getBoundingClientRect().right <= innerWidth,
+      "Appearance fits the viewport",
+    );
+    const oldFraction = progress();
+    popup.querySelector('[aria-label="Increase font size"]').click();
+    await wait(() => getComputedStyle(find(".reader-content")).fontSize === "21px");
+    if (anchor)
+      check(
+        Math.abs(anchor.getBoundingClientRect().top - reading.getBoundingClientRect().top) < 10,
+        "Resizing keeps the structured passage in view",
+      );
+    else check(Math.abs(progress() - oldFraction) < 0.1, "Resizing retains legacy progress");
+    const fontMenu = popup.querySelector("select");
+    fontMenu.value = "Literata";
+    fontMenu.dispatchEvent(new Event("change", { bubbles: true }));
+    await wait(() => getComputedStyle(find(".reader-content")).fontFamily.includes("Literata"));
+    await document.fonts.ready;
+    check(document.fonts.check("20px Literata"), "Bundled reading font loaded");
+    button("Justified").click();
+    await wait(() => getComputedStyle(find(".reader-content p")).textAlign === "justify");
+    check(
+      JSON.parse(localStorage.getItem("readerTypography")).font === "Literata",
+      "Font choice persists",
+    );
+    button("Reset").click();
+    await wait(() => getComputedStyle(find(".reader-content")).fontSize === "20px");
+    window.webkit.messageHandlers.key.postMessage("Escape");
+    await wait(() => !find(".appearance:popover-open") && document.activeElement === appearance);
+    reading.scrollTop = position;
+    await frame();
+    const previousProgress = progress();
+    reading.scrollTop += 1;
+    await wait(() => progress() > previousProgress);
+    check(progress() - previousProgress < 1, "Progress updates between whole percentages");
+    back().click();
+    await wait(() => !back() && savedProgress.has(id));
+    if (id === "6")
+      check(savedProgress.get(id).blockId !== null, "Structured progress has a block anchor");
+    else check(savedProgress.get(id).blockId === null, "Legacy progress uses the scroll fraction");
+    link(id).click();
+    await wait(() => Math.abs(find(".reader-scroll")?.scrollTop - (position + 1)) < 3);
+    find(".reader-scroll").scrollTop = find(".reader-scroll").scrollHeight;
+    await wait(() => progress() === 100);
+    back().click();
+    await wait(() => !back());
+  }
+  link("8").click();
+  await wait(() => progress() === 100);
+  check(press("[") && !sidebarToggle("contents"), "Legacy HTML has no Contents action");
+  back().click();
+  await wait(() => !back());
+  link(20).click();
+  await wait(() => find(".reader-content p"));
+  await document.fonts.ready;
+  const viewport = find(".reader-scroll");
+  check(
+    press("[") && !sidebarToggle("contents"),
+    "Headingless articles leave Contents unavailable",
+  );
+  check(
+    document.activeElement === viewport,
+    "Clicking an article focuses the viewport after loading",
+  );
+  viewport.scrollTop = 0;
+  await wait(() => currentParagraph() === find(".reader-content p"));
+  const beforeDown = currentParagraph();
+  window.webkit.messageHandlers.key.postMessage("Down");
+  await wait(() => currentParagraph() !== beforeDown);
+  window.webkit.messageHandlers.key.postMessage("Up");
+  await wait(() => currentParagraph() === beforeDown);
+  check(
+    find(".reader-content").querySelectorAll("p[data-reader-current]").length === 1 &&
+      getComputedStyle(currentParagraph(), "::before").width === "3px",
+    "Exactly one paragraph has a left-edge indicator",
+  );
+  check(
+    document.activeElement === viewport && !hasOutline(viewport),
+    "Paragraph navigation keeps the viewport focused and outline-free",
+  );
+  const beforeForwardScroll = viewport.scrollTop;
+  const area = viewport.getBoundingClientRect();
+  const margin = Math.min(72, area.height * 0.12);
+  const forwardSafeTop = Math.max(area.top, toolbarShell().getBoundingClientRect().bottom) + margin;
+  const paragraphs = [...viewport.querySelectorAll(".reader-content p")];
+  while (
+    paragraphs[paragraphs.indexOf(currentParagraph()) + 1].getBoundingClientRect().bottom <=
+    area.bottom - margin
+  )
+    press("j");
+  press("j");
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    await wait(
+      () =>
+        viewport.scrollTop > beforeForwardScroll &&
+        currentParagraph().getBoundingClientRect().top > forwardSafeTop + 2,
+    );
+  }
+  await wait(() => Math.abs(currentParagraph().getBoundingClientRect().top - forwardSafeTop) < 2);
+  for (let i = 0; i < 12; i++) press("j");
+  await wait(
+    () =>
+      viewport.getBoundingClientRect().bottom - currentParagraph().getBoundingClientRect().bottom >=
+      40,
+  );
+  for (let i = 0; i < 6; i++) press("k");
+  check(
+    currentParagraph().getBoundingClientRect().top -
+      toolbarShell().getBoundingClientRect().bottom >=
+      40,
+    "Reverse navigation leaves room below the toolbar",
+  );
+  const beforePageScroll = viewport.scrollTop;
+  window.webkit.messageHandlers.key.postMessage("space");
+  await wait(
+    () =>
+      viewport.scrollTop > beforePageScroll + viewport.clientHeight / 2 &&
+      currentParagraph().getBoundingClientRect().top > viewport.getBoundingClientRect().top + 40 &&
+      currentParagraph().getBoundingClientRect().top < viewport.getBoundingClientRect().bottom - 40,
+  );
+  window.webkit.messageHandlers.key.postMessage("Escape");
+  await wait(() => !back() && document.activeElement === link(20));
+  link(19).click();
+  await wait(() => sidebarToggle("contents"));
+  check(
+    back().nextElementSibling === sidebarToggle("contents"),
+    "Contents toggle follows the back button",
+  );
+  check(!find(".contents-panel"), "Contents starts closed");
+  press("[");
+  await wait(() => find(".contents-panel"));
+  const contentsPanelRect = find(".contents-panel").getBoundingClientRect();
+  check(
+    Math.abs(contentsPanelRect.top) < 1 && Math.abs(contentsPanelRect.bottom - innerHeight) < 1,
+    "Contents panel spans the full reader height",
+  );
+  if (wide) {
+    check(
+      contentsPanelRect.right <= find(".reader-toolbar-shell").getBoundingClientRect().left + 1,
+      "The top bar shrinks beside the contents sidebar",
+    );
+  }
+  const entries = find(".contents-panel").querySelectorAll(".contents-link");
+  check(
+    entries.length === 2 && [...entries].every((entry) => entry.textContent === "Setup"),
+    "Contents lists duplicate and nested headings in document order",
+  );
+  check(
+    entries[0].parentElement.style.paddingInlineStart !==
+      entries[1].parentElement.style.paddingInlineStart,
+    "Nested heading levels are indented",
+  );
+  check(document.activeElement === entries[0], "Contents opens on its first heading");
+  press("k");
+  check(document.activeElement === entries[0], "Sidebar navigation stops at the first item");
+  press("j");
+  check(document.activeElement === entries[1], "j moves to the next heading");
+  press("ArrowUp");
+  check(document.activeElement === entries[0], "Up moves to the previous heading");
+  window.webkit.messageHandlers.key.postMessage("Down");
+  await wait(() => document.activeElement === entries[1]);
+  window.webkit.messageHandlers.key.postMessage("Return");
+  await wait(
+    () =>
+      document.activeElement.matches("h3") &&
+      document.activeElement.querySelector('[data-text-block="end"]'),
+  );
+  check(Boolean(find(".contents-panel")) === wide, "Jump dismisses Contents only in overlay mode");
+  if (!wide) {
+    press("[");
+    await wait(() => find(".contents-panel"));
+  }
+  press("]");
+  await wait(() => find(".highlight-panel"));
+  check(
+    document.activeElement === find(".highlight-panel"),
+    "An unloaded sidebar focuses the sidebar",
+  );
+  await wait(() => resolveSidebarHighlights);
+  resolveSidebarHighlights([
+    {
+      id: "first-quote",
+      selectedText: "First highlight",
+      spans: [{ blockId: "start", start: 0, end: 2 }],
+    },
+    { id: "broken-quote", selectedText: "Unavailable highlight", spans: [] },
+    {
+      id: "last-quote",
+      selectedText: "Last highlight",
+      spans: [{ blockId: "end", start: 0, end: 2 }],
+    },
+  ]);
+  await wait(() => document.activeElement === button("First highlight"));
+  press("ArrowDown");
+  check(
+    document.activeElement === button("Last highlight"),
+    "Down skips unavailable highlights and row actions",
+  );
+  press("j");
+  check(
+    document.activeElement === button("Last highlight"),
+    "Sidebar navigation stops at the last item",
+  );
+  press("k");
+  check(
+    document.activeElement === button("First highlight"),
+    "k moves to the previous available highlight",
+  );
+  const both = innerWidth >= 1200;
+  check(Boolean(find(".contents-panel")) === both, "Only wide windows dock both sidebars");
+  if (both) {
+    find(".contents-link").focus();
+    press("Escape");
+    await wait(() => !find(".contents-panel"));
+    check(find(".highlight-panel"), "Escape dismisses the sidebar containing focus first");
+    press("[");
+    await wait(() => find(".contents-panel"));
+    find(".reader-scroll").focus();
+    press("Escape");
+    await wait(() => !find(".contents-panel"));
+    check(find(".highlight-panel"), "Escape dismisses the last opened sidebar from the article");
+  }
+  press("]");
+  await wait(() => !find(".highlight-panel"));
+  press("[");
+  await wait(() => find(".contents-panel"));
+  press("[");
+  await wait(() => !find(".contents-panel") && document.activeElement === find(".reader-scroll"));
+  find(".reader-scroll").scrollTop = 0;
+  await frame();
+  await wait(() => toolbarShell().dataset.retracted === "false");
+  find(".reader-scroll").scrollTop = 80;
+  await wait(() => toolbarShell().dataset.retracted === "true");
+  const contentsTool = sidebarToggle("contents");
+  contentsTool.focus();
+  await wait(() => !isToolbarHidden());
+  contentsTool.click();
+  await wait(() => find(".contents-panel")?.contains(document.activeElement));
+  press("[");
+  await wait(() => !find(".contents-panel") && document.activeElement === find(".reader-scroll"));
+  if (matchMedia("(hover: hover)").matches) await wait(isToolbarHidden);
+  press("F11");
+  await wait(() => fullscreen);
+  press("[");
+  await wait(() => find(".contents-panel")?.contains(document.activeElement));
+  press("]");
+  await wait(() => find(".highlight-panel")?.contains(document.activeElement));
+  press("Escape");
+  await wait(() => !find(".highlight-panel") && document.activeElement === find(".reader-scroll"));
+  if (both) {
+    press("Escape");
+    await wait(() => !find(".contents-panel") && document.activeElement === find(".reader-scroll"));
+  }
+  check(fullscreen, "Escape dismisses sidebars before leaving fullscreen");
+  press("]");
+  await wait(() => find(".highlight-panel")?.contains(document.activeElement));
+  press("]");
+  await wait(() => !find(".highlight-panel") && document.activeElement === find(".reader-scroll"));
+  press("Escape");
+  await wait(() => !fullscreen);
+  press("Escape");
+  await wait(() => !back() && document.activeElement === link(19));
+  history.pushState(null, "", "/library");
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  await wait(() => visible(pane) && !find(".reader-pane"));
+  check(
+    find(".collection-header h1").textContent === "Library",
+    "The Library is also available at /library",
+  );
+  return innerWidth + "px passed";
+})().then(
+  (value) => window.webkit.messageHandlers.result.postMessage(value),
+  (err) => window.webkit.messageHandlers.result.postMessage(String(err)),
+);

@@ -1,0 +1,8 @@
+node_modules
+dist
+src-tauri
+.github/ISSUE_TEMPLATE
+*.md
+pnpm-lock.yaml
+src/assets/fonts/**/LICENSE
+public/font-licenses
