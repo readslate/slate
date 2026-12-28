@@ -7,7 +7,7 @@ body:
       attributes:
           value: |
               Have an idea for Slate? We'd love to hear it.
-              Please explain the problem before proposing a solution.
+              Just describe what's on your mind — no need to have all the answers.
 
     - type: textarea
       id: problem
@@ -21,15 +21,15 @@ body:
       id: solution
       attributes:
           label: Proposed solution
-          description: How would you like Slate to address this?
+          description: Optional — how would you like Slate to address this, if you have an idea?
       validations:
-          required: true
+          required: false
 
     - type: textarea
       id: alternatives
       attributes:
           label: Alternatives considered
-          description: Have you considered any other approaches?
+          description: Optional — have you tried any other approaches?
       validations:
           required: false
 
@@ -38,7 +38,7 @@ body:
       attributes:
           label: Additional context
           description: |
-              Screenshots, examples, references or anything else
+              Optional — screenshots, examples, references or anything else
               that helps explain the idea.
       validations:
           required: false
