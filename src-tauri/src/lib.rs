@@ -126,7 +126,22 @@ async fn save_article(
     if state.with_library(|library| library.contains(url).map_err(library::sql_error))? {
         return Err("Article already saved".into());
     }
-    let (body, final_url) = extract::fetch(&state.client, parsed).await?;
+    let (body, final_url) = match extract::fetch(&state.client, parsed).await {
+        Ok(fetched) => fetched,
+        Err(error) => {
+            #[cfg(desktop)]
+            if error.allows_rendered_fallback() {
+                if let Some(rendered_url) = error.url() {
+                    if let Some(page) = extract::render::page(&app, rendered_url.clone()).await {
+                        if let Some(extracted) = extract::rendered_article(&page) {
+                            return state.with_library(|library| library.save(url, extracted));
+                        }
+                    }
+                }
+            }
+            return Err(error.into());
+        }
+    };
     let extraction_url = final_url.clone();
     let extracted =
         tauri::async_runtime::spawn_blocking(move || extract::article(&body, &extraction_url))

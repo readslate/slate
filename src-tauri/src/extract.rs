@@ -1,6 +1,6 @@
 use dom_smoothie::{Config, Readability};
 use encoding_rs::{Encoding, UTF_8};
-use reqwest::header::CONTENT_TYPE;
+use reqwest::{header::CONTENT_TYPE, StatusCode};
 use scraper::{ElementRef, Html, Selector};
 use std::time::Duration;
 use url::Url;
@@ -33,6 +33,47 @@ pub struct Extracted {
     rendered_fallback: RenderedFallback,
 }
 
+pub struct FetchError {
+    message: String,
+    status: Option<StatusCode>,
+    url: Option<Url>,
+}
+
+impl FetchError {
+    fn other(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            status: None,
+            url: None,
+        }
+    }
+
+    fn status(status: StatusCode, url: Url) -> Self {
+        Self {
+            message: format!("Unexpected HTTP status: {status}"),
+            status: Some(status),
+            url: Some(url),
+        }
+    }
+
+    pub(crate) fn allows_rendered_fallback(&self) -> bool {
+        matches!(
+            self.status,
+            Some(StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS)
+        )
+    }
+
+    pub(crate) fn url(&self) -> Option<&Url> {
+        self.url.as_ref()
+    }
+}
+
+impl From<FetchError> for String {
+    fn from(error: FetchError) -> Self {
+        error.message
+    }
+}
+
 impl Extracted {
     pub(crate) fn needs_rendered_fallback(&self) -> bool {
         self.rendered_fallback != RenderedFallback::None
@@ -61,33 +102,33 @@ pub fn client() -> reqwest::Result<reqwest::Client> {
     builder.build()
 }
 
-pub async fn fetch(client: &reqwest::Client, url: Url) -> Result<(String, Url), String> {
+pub async fn fetch(client: &reqwest::Client, url: Url) -> Result<(String, Url), FetchError> {
     let mut response = client
         .get(url)
         .header("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")
         .header("Accept-Language", "en-US,en;q=0.9")
         .send()
         .await
-        .map_err(|error| format!("Fetch article: {error}"))?;
-    if !response.status().is_success() {
-        return Err(format!("Unexpected HTTP status: {}", response.status()));
-    }
+        .map_err(|error| FetchError::other(format!("Fetch article: {error}")))?;
     let final_url = response.url().clone();
+    if !response.status().is_success() {
+        return Err(FetchError::status(response.status(), final_url));
+    }
     let content_type = response
         .headers()
         .get(CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
-        .ok_or("Response did not identify an HTML content type")?;
-    validate_content_type(content_type)?;
+        .ok_or_else(|| FetchError::other("Response did not identify an HTML content type"))?;
+    validate_content_type(content_type).map_err(FetchError::other)?;
     let charset = content_type_charset(content_type).map(str::to_owned);
     let mut bytes = Vec::new();
     while let Some(chunk) = response
         .chunk()
         .await
-        .map_err(|error| format!("Read article: {error}"))?
+        .map_err(|error| FetchError::other(format!("Read article: {error}")))?
     {
         if bytes.len() + chunk.len() > MAX_BODY {
-            return Err("Article is too large".into());
+            return Err(FetchError::other("Article is too large"));
         }
         bytes.extend_from_slice(&chunk);
     }
@@ -244,6 +285,12 @@ pub(crate) fn rendered_fallback(
             from_x_rendered(&document, &page.url).ok_or_else(|| X_ARTICLE_UNAVAILABLE.into())
         }
     }
+}
+
+pub(crate) fn rendered_article(page: &RenderedPage) -> Option<Extracted> {
+    from_rendered(&page.html, &page.url).filter(|extracted| {
+        extracted.text.chars().count() >= 200 || extracted.html.contains("<img")
+    })
 }
 
 fn from_rendered(source: &str, base: &Url) -> Option<Extracted> {
@@ -763,5 +810,45 @@ mod tests {
             content_type_charset("text/html; charset=\"ISO-8859-1\""),
             Some("ISO-8859-1")
         );
+    }
+
+    #[test]
+    fn rendered_http_fallback_accepts_articles_and_rejects_challenge_pages() {
+        let url = Url::parse("https://example.test/blocked-article").unwrap();
+        let prose = "Rendered article content that passes the readable threshold. ".repeat(5);
+        let article_page = RenderedPage {
+            html: format!(
+                "<html><head><title>Rendered title</title></head><body><article><h1>Rendered title</h1><p>{prose}</p></article></body></html>"
+            ),
+            url: url.clone(),
+        };
+        let extracted = rendered_article(&article_page).unwrap();
+        assert_eq!(extracted.extraction_method, "rendered");
+        assert_eq!(extracted.metadata.title, "Rendered title");
+        assert!(extracted.text.contains("Rendered article content"));
+
+        let challenge = RenderedPage {
+            html: "<html><head><title>Just a moment...</title></head><body><p>Enable JavaScript and cookies to continue.</p></body></html>".into(),
+            url,
+        };
+        assert!(rendered_article(&challenge).is_none());
+    }
+
+    #[test]
+    fn http_failures_identify_renderable_statuses() {
+        let url = Url::parse("https://example.test/article").unwrap();
+        for status in [StatusCode::FORBIDDEN, StatusCode::TOO_MANY_REQUESTS] {
+            let error = FetchError::status(status, url.clone());
+            assert!(error.allows_rendered_fallback());
+            assert_eq!(error.url(), Some(&url));
+            assert_eq!(
+                String::from(error),
+                format!("Unexpected HTTP status: {status}")
+            );
+        }
+        let not_found = FetchError::status(StatusCode::NOT_FOUND, url.clone());
+        assert!(!not_found.allows_rendered_fallback());
+        assert_eq!(not_found.url(), Some(&url));
+        assert!(!FetchError::other("Fetch article: failed").allows_rendered_fallback());
     }
 }
