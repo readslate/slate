@@ -1,16 +1,20 @@
 use crate::document::{safe_url, Block, Document, Inline};
+use dom_smoothie::{Config, Readability};
 use ego_tree::{iter::Edge, NodeRef};
+use encoding_rs::{Encoding, UTF_8};
+use reqwest::header::CONTENT_TYPE;
 use scraper::{ElementRef, Html, Node, Selector};
 use std::time::Duration;
 use url::Url;
 
 pub(crate) mod metadata;
+mod sanitize;
 mod x_article;
 use metadata::Metadata;
+use sanitize::{Mode, Sanitized};
 
-const MIN_TEXT: usize = 120;
 const MAX_BODY: usize = 10 << 20;
-const MAX_DOM_DEPTH: usize = 256;
+pub(super) const MAX_DOM_DEPTH: usize = 256;
 type DomNode<'a> = NodeRef<'a, Node>;
 
 pub struct Extracted {
@@ -18,6 +22,7 @@ pub struct Extracted {
     pub html: String,
     pub text: String,
     pub document: Option<Document>,
+    pub extraction_method: String,
 }
 
 pub fn client() -> reqwest::Result<reqwest::Client> {
@@ -49,24 +54,116 @@ pub async fn fetch(client: &reqwest::Client, url: Url) -> Result<(String, Url), 
         return Err(format!("Unexpected HTTP status: {}", response.status()));
     }
     let final_url = response.url().clone();
+    let content_type = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .ok_or("Response did not identify an HTML content type")?;
+    validate_content_type(content_type)?;
+    let charset = content_type_charset(content_type).map(str::to_owned);
     let mut bytes = Vec::new();
     while let Some(chunk) = response
         .chunk()
         .await
         .map_err(|error| format!("Read article: {error}"))?
     {
-        bytes.extend_from_slice(&chunk[..chunk.len().min(MAX_BODY - bytes.len())]);
-        if bytes.len() == MAX_BODY {
-            break;
+        if bytes.len() + chunk.len() > MAX_BODY {
+            return Err("Article is too large".into());
         }
+        bytes.extend_from_slice(&chunk);
     }
-    Ok((String::from_utf8_lossy(&bytes).into_owned(), final_url))
+    Ok((decode_html(&bytes, charset.as_deref()), final_url))
+}
+
+fn validate_content_type(content_type: &str) -> Result<&str, String> {
+    let media_type = content_type.split(';').next().unwrap_or_default().trim();
+    if media_type.eq_ignore_ascii_case("text/html")
+        || media_type.eq_ignore_ascii_case("application/xhtml+xml")
+    {
+        Ok(media_type)
+    } else if media_type.is_empty() {
+        Err("Response did not identify an HTML content type".into())
+    } else {
+        Err(format!("Unsupported content type: {media_type}"))
+    }
+}
+
+fn content_type_charset(content_type: &str) -> Option<&str> {
+    content_type.split(';').skip(1).find_map(|parameter| {
+        let (name, value) = parameter.split_once('=')?;
+        name.trim()
+            .eq_ignore_ascii_case("charset")
+            .then(|| value.trim().trim_matches(['"', '\'']))
+            .filter(|value| !value.is_empty())
+    })
+}
+
+fn decode_html(bytes: &[u8], charset: Option<&str>) -> String {
+    let meta = meta_charset(bytes);
+    let declared = charset
+        .filter(|label| !label.is_empty())
+        .or(meta.as_deref());
+    let encoding = declared
+        .and_then(|label| Encoding::for_label(label.as_bytes()))
+        .unwrap_or(UTF_8);
+    let (text, _, _) = encoding.decode(bytes);
+    text.into_owned()
+}
+
+fn meta_charset(bytes: &[u8]) -> Option<String> {
+    let prefix = &bytes[..bytes.len().min(4096)];
+    let lower = prefix
+        .iter()
+        .map(u8::to_ascii_lowercase)
+        .collect::<Vec<_>>();
+    let needle = b"charset";
+    let mut offset = 0;
+    while let Some(position) = lower[offset..]
+        .windows(needle.len())
+        .position(|window| window == needle)
+    {
+        let mut cursor = offset + position + needle.len();
+        while cursor < lower.len() && lower[cursor].is_ascii_whitespace() {
+            cursor += 1;
+        }
+        if lower.get(cursor) == Some(&b'=') {
+            cursor += 1;
+            while cursor < lower.len() && lower[cursor].is_ascii_whitespace() {
+                cursor += 1;
+            }
+            let quote = lower
+                .get(cursor)
+                .copied()
+                .filter(|byte| matches!(byte, b'"' | b'\''));
+            if quote.is_some() {
+                cursor += 1;
+            }
+            let start = cursor;
+            while cursor < lower.len() {
+                let byte = lower[cursor];
+                if quote.is_some_and(|quote| byte == quote)
+                    || byte.is_ascii_whitespace()
+                    || matches!(byte, b';' | b'>' | b'/')
+                {
+                    break;
+                }
+                cursor += 1;
+            }
+            if cursor > start {
+                return String::from_utf8(lower[start..cursor].to_vec()).ok();
+            }
+        }
+        offset += position + needle.len();
+    }
+    None
 }
 
 pub fn article(source: &str, base: &Url) -> Result<Extracted, String> {
     let page = Html::parse_document(source);
     let structured = Metadata::structured(&page);
+    let scope = dominant_scope(&page);
     let host = base.host_str().unwrap_or_default();
+
     if let [_, "article", id] = base.path().trim_matches('/').split('/').collect::<Vec<_>>()[..] {
         if matches!(
             host,
@@ -74,14 +171,16 @@ pub fn article(source: &str, base: &Url) -> Result<Extracted, String> {
         ) && !id.is_empty()
             && id.bytes().all(|byte| byte.is_ascii_digit())
         {
-            return x_article::body(&page, id)
-                .and_then(|html| {
-                    let fragment = Html::parse_fragment(&html);
-                    extract_root(&page, fragment.root_element(), base, &structured, true)
-                })
-                .ok_or_else(|| "X did not provide readable content for this article".into());
+            let html = x_article::body(&page, id)
+                .ok_or("X did not provide readable content for this article")?;
+            let content = sanitize::html(&html, base, Mode::Content)
+                .filter(Sanitized::visible)
+                .ok_or("X did not provide readable content for this article")?;
+            let metadata = Metadata::read(&page, scope, base, &structured);
+            return Ok(extracted(metadata, content, "x", base));
         }
     }
+
     let substack = host == "substack.com"
         || host.ends_with(".substack.com")
         || page
@@ -90,59 +189,69 @@ pub fn article(source: &str, base: &Url) -> Result<Extracted, String> {
             .filter_map(|image| Url::parse(image).ok())
             .any(|image| image.host_str() == Some("substackcdn.com"));
     if substack && base.path().starts_with("/p/") {
-        return page
+        let root = page
             .select(&select(".body.markup"))
-            .filter(|root| !noisy(*root))
-            .find_map(|root| extract_root(&page, root, base, &structured, true))
-            .ok_or_else(|| "Substack did not provide readable content for this post".into());
+            .max_by_key(|element| element.text().collect::<String>().len())
+            .ok_or("Substack did not provide readable content for this post")?;
+        let content = sanitize::element(root, base, Mode::Content)
+            .filter(Sanitized::visible)
+            .ok_or("Substack did not provide readable content for this post")?;
+        let metadata = Metadata::read(&page, root, base, &structured);
+        return Ok(extracted(metadata, content, "substack", base));
     }
-    article_roots(&page)
-        .into_iter()
-        .find_map(|root| extract_root(&page, root, base, &structured, false))
-        .ok_or_else(|| "Could not find readable article content".into())
+
+    let metadata = Metadata::read(&page, scope, base, &structured);
+    if let Some(content) = readability(source, base) {
+        return Ok(extracted(metadata, content, "readability", base));
+    }
+    if let Some(body) = page.select(&select("body")).next() {
+        if let Some(content) = sanitize::element(body, base, Mode::Body).filter(Sanitized::visible)
+        {
+            return Ok(extracted(metadata, content, "body", base));
+        }
+    }
+    Ok(Extracted {
+        metadata,
+        html: String::new(),
+        text: String::new(),
+        document: None,
+        extraction_method: "empty".into(),
+    })
 }
 
-fn extract_root(
-    page: &Html,
-    root: ElementRef<'_>,
-    base: &Url,
-    structured: &[serde_json::Value],
-    trusted_root: bool,
-) -> Option<Extracted> {
-    let metadata = Metadata::read(page, root, base, structured);
-    let semantic = metadata.article_entity
-        || std::iter::once(root)
-            .chain(root.ancestors().filter_map(ElementRef::wrap))
-            .any(|element| element.value().name() == "article");
-    let body = convert_body(root, base, &metadata.title)?;
-    if (trusted_root && (!body.has_prose || body.document.is_none()))
-        || (body.length < MIN_TEXT && !((semantic || trusted_root) && body.has_prose))
-    {
-        return None;
-    }
-    Some(Extracted {
+fn readability(source: &str, base: &Url) -> Option<Sanitized> {
+    let config = Config {
+        keep_classes: true,
+        strict_visibility: true,
+        ..Config::default()
+    };
+    let cleaned = sanitize::preclean(source);
+    let mut reader = Readability::new(cleaned.as_str(), Some(base.as_str()), Some(config)).ok()?;
+    let article = reader.parse().ok()?;
+    sanitize::html(&article.content, base, Mode::Content).filter(Sanitized::useful)
+}
+
+fn extracted(metadata: Metadata, content: Sanitized, method: &str, base: &Url) -> Extracted {
+    let document = recover_document(&content.html, base, &metadata.title);
+    Extracted {
         metadata,
-        html: body.html,
-        text: body.text,
-        document: body.document,
-    })
+        html: content.html,
+        text: content.text,
+        document,
+        extraction_method: method.into(),
+    }
+}
+
+fn dominant_scope(page: &Html) -> ElementRef<'_> {
+    page.select(&select("article, main, [role=main]"))
+        .max_by_key(|element| element.text().collect::<String>().len())
+        .or_else(|| page.select(&select("body")).next())
+        .unwrap_or_else(|| page.root_element())
 }
 
 pub(crate) fn recover_document(html: &str, base: &Url, title: &str) -> Option<Document> {
     let fragment = Html::parse_fragment(html);
-    convert_body(fragment.root_element(), base, title)?.document
-}
-
-struct ConvertedBody {
-    html: String,
-    text: String,
-    document: Option<Document>,
-    length: usize,
-    has_prose: bool,
-}
-
-fn convert_body(root: ElementRef<'_>, base: &Url, title: &str) -> Option<ConvertedBody> {
-    let html = normalize_root(root, base)?;
+    let html = normalize_root(fragment.root_element(), base)?;
     let fragment = Html::parse_fragment(&html);
     let mut blocks = flow(*fragment.root_element(), true);
     if blocks
@@ -151,27 +260,14 @@ fn convert_body(root: ElementRef<'_>, base: &Url, title: &str) -> Option<Convert
     {
         blocks.remove(0);
     }
-    let (original_length, original_prose) = readable_body(&blocks);
     let document = Document::new(
         blocks
             .into_iter()
             .flat_map(Block::with_readable_defaults)
             .collect(),
     );
-    let (length, has_prose) = readable_body(&document.blocks);
-    let text = if length > 0 {
-        document.plain_text()
-    } else {
-        fragment.root_element().text().collect()
-    };
-    let document = (length > 0 && document.valid()).then_some(document);
-    Some(ConvertedBody {
-        html,
-        text,
-        length: length.max(original_length),
-        has_prose: has_prose || original_prose,
-        document,
-    })
+    let (length, _) = readable_body(&document.blocks);
+    (length > 0 && document.valid()).then_some(document)
 }
 
 fn normalize_root(root: ElementRef<'_>, base: &Url) -> Option<String> {
@@ -244,118 +340,6 @@ fn attributes(element: ElementRef<'_>) -> String {
         element.attr("id").unwrap_or_default()
     )
     .to_ascii_lowercase()
-}
-
-fn in_chrome(element: ElementRef<'_>) -> bool {
-    noisy(element)
-        || element
-            .ancestors()
-            .filter_map(ElementRef::wrap)
-            .take_while(|ancestor| ancestor.value().name() != "body")
-            .any(noisy)
-}
-
-fn article_roots(page: &Html) -> Vec<ElementRef<'_>> {
-    let mut candidates = Vec::new();
-    let mut fallbacks = Vec::new();
-    for element in page.select(&select("article, main, [role=main], div, section")) {
-        if in_chrome(element) {
-            continue;
-        }
-        let (len, density, score) = body_score(element);
-        if len == 0 {
-            continue;
-        }
-        let bonus = match element.value().name() {
-            "article" => 30.0,
-            "main" => 20.0,
-            _ if element.attr("role") == Some("main") => 20.0,
-            "div" | "section"
-                if [
-                    "article", "post", "entry", "story", "content", "body", "blog", "main", "text",
-                    " prose",
-                ]
-                .iter()
-                .any(|hint| attributes(element).contains(hint)) =>
-            {
-                15.0
-            }
-            _ => {
-                if len >= MIN_TEXT && density <= 0.5 {
-                    fallbacks.push((element, len));
-                }
-                continue;
-            }
-        };
-        candidates.push((element, score + bonus));
-    }
-    candidates.sort_by(|left, right| right.1.total_cmp(&left.1));
-    // Prefer the inner root when its score is close enough to its containing wrapper.
-    let (preferred, wrappers): (Vec<_>, Vec<_>) =
-        candidates.iter().copied().partition(|(root, score)| {
-            !candidates.iter().any(|(other, other_score)| {
-                (root.value().name() != "article" || other.value().name() == "article")
-                    && *other_score >= score * 0.85
-                    && other.ancestors().any(|ancestor| ancestor.id() == root.id())
-            })
-        });
-    fallbacks.sort_by_key(|(_, length)| std::cmp::Reverse(*length));
-    preferred
-        .into_iter()
-        .chain(wrappers)
-        .map(|(root, _)| root)
-        .chain(fallbacks.into_iter().map(|(root, _)| root))
-        .chain(page.select(&select("body")).take(1))
-        .collect()
-}
-
-fn body_score(root: ElementRef<'_>) -> (usize, f64, f64) {
-    let mut skip_depth = 0;
-    let mut links = 0;
-    let mut length = 0;
-    let mut link_length = 0;
-    let mut words = 0;
-    let mut structure = 0;
-    for edge in root.traverse() {
-        match edge {
-            Edge::Open(node) if skip_depth > 0 || ElementRef::wrap(node).is_some_and(noisy) => {
-                skip_depth += 1
-            }
-            Edge::Close(_) if skip_depth > 0 => skip_depth -= 1,
-            Edge::Open(node) => match node.value() {
-                Node::Text(text) => {
-                    let text = text.trim();
-                    let len = text.chars().count();
-                    length += len;
-                    words += text.split_whitespace().count();
-                    if links > 0 {
-                        link_length += len;
-                    }
-                }
-                Node::Element(element) => match element.name() {
-                    "a" => links += 1,
-                    "p" => structure += 10,
-                    "pre" => structure += 6,
-                    "img" => structure += 2,
-                    _ => {}
-                },
-                _ => {}
-            },
-            Edge::Close(node) if element_name(node) == "a" => links -= 1,
-            _ => {}
-        }
-    }
-    let density = if length == 0 {
-        0.0
-    } else {
-        link_length as f64 / length as f64
-    };
-    let score = words as f64 * (1.0 - density) + structure as f64;
-    (
-        length,
-        density,
-        if density > 0.5 { score * 0.3 } else { score },
-    )
 }
 
 fn noisy(element: ElementRef<'_>) -> bool {
@@ -917,7 +901,6 @@ mod tests {
     use super::*;
 
     const OLD_STYLE: &str = include_str!("../tests/fixtures/old-style.html");
-
     const SPARSE: &str = include_str!("../tests/fixtures/sparse-blog.html");
     const COMPETING: &str = include_str!("../tests/fixtures/competing-metadata.html");
 
@@ -933,9 +916,16 @@ mod tests {
             let result = article(&format!("{prefix}{body}{chrome}"), url).unwrap();
             assert_eq!(result.text, "A short post.");
             assert!(result.html.contains("<strong>post</strong>"));
-            assert!(article(&format!("{prefix}{chrome}"), url).is_err());
+            assert!(!result.html.contains("Sign up"));
+            assert_eq!(result.extraction_method, "substack");
+            assert_eq!(
+                article(&format!("{prefix}{chrome}"), url).err().as_deref(),
+                Some("Substack did not provide readable content for this post")
+            );
         }
-        assert!(article(chrome, &custom).is_ok());
+        let generic = article(chrome, &custom).unwrap();
+        assert_ne!(generic.extraction_method, "substack");
+        assert!(generic.text.contains("Discussion about this post"));
     }
 
     #[test]
@@ -957,19 +947,22 @@ mod tests {
             r#"<meta property="og:title" content="Example"><script>kind:"Result.Ok",value:{literal}</script>"#
         );
         let extracted = article(&html, &url).unwrap();
+        assert_eq!(extracted.extraction_method, "x");
         assert!(extracted
             .html
-            .contains("😀 <strong>bold</strong> &lt;safe&gt;"));
-        assert!(extracted
-            .html
-            .contains("<ol><li>First</li><li>Second</li></ol>"));
-        assert!(extracted.document.is_some());
+            .contains("<strong>bold</strong> &lt;safe&gt;"));
+        assert!(extracted.html.contains(
+            "<ol><li data-text-block=\"b3\">First</li><li data-text-block=\"b4\">Second</li></ol>"
+        ));
         let other = Url::parse("https://x.com/writer/article/456").unwrap();
         assert_eq!(
             article(&html, &other).err().as_deref(),
             Some("X did not provide readable content for this article")
         );
-        assert!(article("<main>Sign in</main>", &url).is_err());
+        assert_eq!(
+            article("<main>Sign in</main>", &url).err().as_deref(),
+            Some("X did not provide readable content for this article")
+        );
     }
 
     #[test]
@@ -984,7 +977,9 @@ mod tests {
             Some("2026-02-03T00:00:00Z")
         );
         assert!(result.text.contains("verified a restore"));
+        assert!(result.text.contains("Backup diagram"));
         assert!(!result.text.contains("Recent entries"));
+        assert!(!result.text.contains("Site editor"));
         let missing_title = article("<article><p>A short article.</p></article>", &base).unwrap();
         assert_eq!(missing_title.metadata.title, "notebook.test");
     }
@@ -1001,30 +996,25 @@ mod tests {
         assert_eq!(result.metadata.authors, ["Ada Kim"]);
         assert_eq!(result.metadata.publisher, "Journal");
         assert_eq!(result.metadata.published_at, None);
-        assert_eq!(result.document.unwrap().blocks[0].kind, "paragraph");
+        assert!(result.html.contains("An actual short article"));
     }
 
     #[test]
-    fn tries_the_next_root_and_rejects_shells() {
+    fn falls_back_to_body_and_stores_empty_articles() {
         let base = Url::parse("https://example.test/article").unwrap();
-        let headings = "<h2>A long navigation heading with several words</h2>".repeat(24);
-        let page = format!(
-            "<main>{headings}</main><article><p>This note contains actual prose.</p></article>"
-        );
-        let result = article(&page, &base).unwrap();
-        assert_eq!(result.text, "This note contains actual prose.");
-        for page in [
-            "<article><h1>A title without a body</h1></article>",
-            "<article><p>Loading…</p></article>",
-            "<main><p>A short generic page.</p></main>",
-            "<article><p><a href='/'>Only a navigation link</a></p></article>",
-            "<main><div hidden><p>A hidden article.</p></div><p>Please wait.</p></main>",
-        ] {
-            assert_eq!(
-                article(page, &base).err().as_deref(),
-                Some("Could not find readable article content")
-            );
-        }
+        let page = r#"<html><body><nav>Menu</nav><main><h2>Heading</h2>
+            <p>This note contains actual prose.</p></main><footer>Foot</footer></body></html>"#;
+        let result = article(page, &base).unwrap();
+        assert_eq!(result.extraction_method, "body");
+        assert!(result.text.contains("This note contains actual prose."));
+        assert!(!result.html.contains("Menu"));
+        assert!(!result.html.contains("Foot"));
+        assert!(result.html.contains("data-text-block=\"b"));
+
+        let empty = article("<html><body> </body></html>", &base).unwrap();
+        assert_eq!(empty.extraction_method, "empty");
+        assert_eq!(empty.html, "");
+        assert_eq!(empty.text, "");
     }
 
     #[test]
@@ -1034,19 +1024,17 @@ mod tests {
             &Url::parse("https://example.test/essays/one").unwrap(),
         )
         .unwrap();
-        let document = result.document.unwrap();
-        assert!(document.valid());
-        assert!(!document.blocks.iter().any(|block| block.kind == "table"));
-        assert!(document
-            .blocks
-            .iter()
-            .any(|block| block.kind == "paragraph"));
+        assert!(!result.html.is_empty());
+        assert!(result.text.contains("Choose a problem"));
         assert!(!result.html.contains("border="));
-        let encoded = serde_json::to_string(&document).unwrap();
+        assert!(!result.html.contains("width="));
+        assert!(!result.html.contains("pixel.gif"));
+        assert!(result.html.contains("<p"));
         assert_eq!(
-            Document::from_json(&encoded).unwrap().plain_text(),
-            result.text
+            result.metadata.description,
+            "Choose a problem worth working on."
         );
+        assert_eq!(result.metadata.title, "How to Do Great Work");
     }
 
     #[test]
@@ -1070,21 +1058,51 @@ mod tests {
             result.metadata.canonical_url,
             "https://example.test/article"
         );
-        let blocks = &result.document.unwrap().blocks;
-        assert_eq!(
-            blocks
-                .iter()
-                .map(|block| block.kind.as_str())
-                .collect::<Vec<_>>(),
-            ["paragraph", "heading", "code", "image", "list", "table"]
-        );
-        assert_eq!(blocks[0].inlines[1].href, "https://example.test/snapshots");
-        assert_eq!(blocks[2].text, "let x = 1;\nlet y = 2;");
-        assert_eq!(blocks[2].language, "rust");
-        assert_eq!(blocks[3].text, "A figure.");
-        assert_eq!(blocks[5].children[0].children[0].col_span, Some(2));
-        assert!(!result.html.contains("subscribe"));
+        assert_eq!(result.extraction_method, "readability");
+        assert!(result
+            .html
+            .contains(r#"href="https://example.test/snapshots""#));
+        assert!(result
+            .html
+            .contains(r#"src="https://example.test/essays/figure.png""#));
+        assert!(result.html.contains(r#"class="language-rust""#));
+        assert!(result.html.contains("let x = 1;\nlet y = 2;"));
+        assert!(result.html.contains("A figure."));
+        assert!(result.html.contains("Nested"));
+        assert!(result.html.contains("colspan=\"2\""));
         assert!(!result.html.contains("pixel.gif"));
-        assert!(article("<main>Loading...</main>", &base).is_err());
+        assert!(!result.html.contains("Please subscribe"));
+        assert!(!result.html.contains("width="));
+        assert!(!result.html.contains("border="));
+        assert!(result.text.contains("First"));
+    }
+
+    #[test]
+    fn validates_content_types_and_decodes_declared_and_meta_charsets() {
+        assert_eq!(
+            validate_content_type("text/html; charset=utf-8").unwrap(),
+            "text/html"
+        );
+        assert_eq!(
+            validate_content_type("application/xhtml+xml").unwrap(),
+            "application/xhtml+xml"
+        );
+        assert!(validate_content_type("application/pdf").is_err());
+        assert!(validate_content_type("").is_err());
+
+        let latin1 = b"<html><body><p>Caf\xE9</p></body></html>";
+        let decoded = decode_html(latin1, Some("ISO-8859-1"));
+        assert!(decoded.contains("Café"));
+        let meta = b"<meta charset=windows-1252><p>\x93Hello\x94</p>";
+        let decoded = decode_html(meta, None);
+        assert!(decoded.contains("“Hello”"));
+        let utf8 = b"\xEF\xBB\xBF<p>Snowman \xE2\x98\x83</p>";
+        let decoded = decode_html(utf8, Some("windows-1252"));
+        assert!(decoded.starts_with("<p>Snowman"));
+        assert!(decoded.contains('☃'));
+        assert_eq!(
+            content_type_charset("text/html; charset=\"ISO-8859-1\""),
+            Some("ISO-8859-1")
+        );
     }
 }

@@ -111,6 +111,7 @@ impl Document {
         Self { version: 1, blocks }
     }
 
+    #[cfg(test)]
     pub fn plain_text(&self) -> String {
         fn collect<'a>(blocks: &'a [Block], out: &mut Vec<&'a str>) {
             for block in blocks {

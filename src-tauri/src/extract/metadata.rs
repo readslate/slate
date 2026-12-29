@@ -15,7 +15,6 @@ pub struct Metadata {
     pub modified_at: Option<String>,
     pub language: String,
     pub tags: Vec<String>,
-    pub article_entity: bool,
 }
 
 impl Metadata {
@@ -151,10 +150,6 @@ impl Metadata {
                 content("meta[property='og:locale']"),
             ]),
             tags,
-            article_entity: article.is_some()
-                || content("meta[property='og:type']")
-                    .iter()
-                    .any(|value| value.eq_ignore_ascii_case("article")),
         }
     }
 }

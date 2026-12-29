@@ -13,7 +13,9 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 chrono = "0.4"
+dom_smoothie = "0.20.0"
 ego-tree = "0.11"
+encoding_rs = "0.8.35"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "gzip", "brotli", "deflate", "system-proxy"] }
 rusqlite = { version = "0.43", features = ["bundled"] }
 rusqlite_migration = "2.9"

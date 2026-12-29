@@ -296,10 +296,10 @@ impl Library {
         transaction.execute("INSERT INTO articles (id, url, canonical_url, title, description, publisher_id,
             published_at, modified_at, content_html, content_text, word_count, reading_time_seconds, language,
             extraction_method, created_at, updated_at, fetched_at, document_json)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 'default', ?14, ?14, ?14, ?15)",
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15, ?15, ?16)",
             params![id, url, metadata.canonical_url, metadata.title, metadata.description, publisher,
                 metadata.published_at, metadata.modified_at, extracted.html, extracted.text, words, reading_seconds,
-                metadata.language, now, document_json]).map_err(sql_error)?;
+                metadata.language, extracted.extraction_method, now, document_json]).map_err(sql_error)?;
         for (index, author) in metadata.authors.iter().enumerate() {
             let author_id = related_id(&transaction, Related::Author, author).map_err(sql_error)?;
             transaction.execute("INSERT INTO article_authors (article_id, author_id, author_order) VALUES (?1, ?2, ?3)
