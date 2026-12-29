@@ -166,13 +166,12 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            let path = if cfg!(mobile) {
-                app.path().app_data_dir()?.join("slate.db")
-            } else if let Some(path) = std::env::var_os("SLATE_DB_PATH") {
-                path.into()
-            } else {
-                app.path().config_dir()?.join("slate").join("slate.db")
-            };
+            let mut path = app.path().app_data_dir()?.join("slate.db");
+            if !cfg!(mobile) {
+                if let Some(override_path) = std::env::var_os("SLATE_DB_PATH") {
+                    path = override_path.into();
+                }
+            }
             app.manage(AppState {
                 client: extract::client()?,
                 library: Mutex::new(Library::open(&path)?),

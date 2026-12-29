@@ -66,7 +66,7 @@ python3 tests/workspace-webkit.py
 
 The UI smoke test requires Python 3 with PyGObject, GTK 3, and WebKitGTK 4.1. CI runs `pnpm check`, `pnpm build`, and the Rust fmt, clippy, and test checks; the WebKit UI test is currently local only.
 
-Desktop Tauri uses the existing `slate/slate.db` in the OS configuration directory. Set `SLATE_DB_PATH` to a temporary database or a consistent SQLite backup when comparing builds. Android uses SQLite in the app's private storage.
+Desktop Tauri stores the library database in the OS application data directory (`app_data_dir()`, for example `~/.local/share/me.talim.slate/slate.db` on Linux). Set `SLATE_DB_PATH` to a temporary database or a consistent SQLite backup when comparing builds. Android uses SQLite in the app's private storage.
 
 ### Android
 
