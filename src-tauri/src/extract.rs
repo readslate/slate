@@ -6,6 +6,8 @@ use std::time::Duration;
 use url::Url;
 
 pub(crate) mod metadata;
+#[cfg(desktop)]
+pub(crate) mod render;
 mod sanitize;
 mod x_article;
 use metadata::Metadata;
@@ -19,6 +21,18 @@ pub struct Extracted {
     pub html: String,
     pub text: String,
     pub extraction_method: String,
+    needs_rendered_fallback: bool,
+}
+
+impl Extracted {
+    pub(crate) fn needs_rendered_fallback(&self) -> bool {
+        self.needs_rendered_fallback
+    }
+}
+
+pub(crate) struct RenderedPage {
+    pub html: String,
+    pub url: Url,
 }
 
 pub fn client() -> reqwest::Result<reqwest::Client> {
@@ -200,18 +214,35 @@ pub fn article(source: &str, base: &Url) -> Result<Extracted, String> {
     if let Some(content) = readability(source, base) {
         return Ok(extracted(metadata, content, "readability"));
     }
-    if let Some(body) = page.select(&select("body")).next() {
-        if let Some(content) = sanitize::element(body, base, Mode::Body).filter(Sanitized::visible)
-        {
-            return Ok(extracted(metadata, content, "body"));
-        }
+    if let Some(content) = body_content(&page, base) {
+        return Ok(extracted(metadata, content, "body"));
     }
-    Ok(Extracted {
-        metadata,
-        html: String::new(),
-        text: String::new(),
-        extraction_method: "empty".into(),
-    })
+    Ok(empty(metadata))
+}
+
+pub(crate) fn rendered_fallback(initial: Extracted, rendered: Option<&RenderedPage>) -> Extracted {
+    if !initial.needs_rendered_fallback() {
+        return initial;
+    }
+    rendered
+        .and_then(|page| from_rendered(&page.html, &page.url))
+        .unwrap_or(initial)
+}
+
+fn from_rendered(source: &str, base: &Url) -> Option<Extracted> {
+    let page = Html::parse_document(source);
+    let structured = Metadata::structured(&page);
+    let metadata = Metadata::read(&page, dominant_scope(&page), base, &structured);
+    if let Some(content) = readability(source, base) {
+        return Some(extracted(metadata, content, "rendered"));
+    }
+    let content = body_content(&page, base)?;
+    Some(extracted(metadata, content, "rendered"))
+}
+
+fn body_content(page: &Html, base: &Url) -> Option<Sanitized> {
+    let body = page.select(&select("body")).next()?;
+    sanitize::element(body, base, Mode::Body).filter(Sanitized::visible)
 }
 
 fn readability(source: &str, base: &Url) -> Option<Sanitized> {
@@ -227,11 +258,23 @@ fn readability(source: &str, base: &Url) -> Option<Sanitized> {
 }
 
 fn extracted(metadata: Metadata, content: Sanitized, method: &str) -> Extracted {
+    let needs_rendered_fallback = method == "body" && !content.useful();
     Extracted {
         metadata,
         html: content.html,
         text: content.text,
         extraction_method: method.into(),
+        needs_rendered_fallback,
+    }
+}
+
+fn empty(metadata: Metadata) -> Extracted {
+    Extracted {
+        metadata,
+        html: String::new(),
+        text: String::new(),
+        extraction_method: "empty".into(),
+        needs_rendered_fallback: true,
     }
 }
 
@@ -403,6 +446,90 @@ mod tests {
         assert_eq!(empty.extraction_method, "empty");
         assert_eq!(empty.html, "");
         assert_eq!(empty.text, "");
+    }
+
+    #[test]
+    fn rendered_fallback_prefers_rendered_readability_and_body_before_raw_body() {
+        let base = Url::parse("https://example.test/app").unwrap();
+        let raw =
+            "<html><head><title>Raw shell</title></head><body><p>Static shell.</p></body></html>";
+        assert_eq!(article(raw, &base).unwrap().extraction_method, "body");
+
+        let prose = "This rendered article contains enough prose to satisfy the readable content threshold. ".repeat(4);
+        let rendered = format!(
+            "<html><head><title>Rendered title</title></head><body><article><h1>Rendered title</h1><p>{prose}</p></article></body></html>"
+        );
+        let page = RenderedPage {
+            html: rendered,
+            url: Url::parse("https://example.test/app/final").unwrap(),
+        };
+        let result = rendered_fallback(article(raw, &base).unwrap(), Some(&page));
+        assert_eq!(result.extraction_method, "rendered");
+        assert!(result.text.contains("rendered article"));
+        assert_eq!(result.metadata.title, "Rendered title");
+
+        let short = RenderedPage {
+            html: "<html><head><title>Short rendered</title></head><body><p>Short rendered passage.</p></body></html>".into(),
+            url: base.clone(),
+        };
+        let result = rendered_fallback(article(raw, &base).unwrap(), Some(&short));
+        assert_eq!(result.extraction_method, "rendered");
+        assert!(result.text.contains("Short rendered passage."));
+        assert_eq!(result.metadata.title, "Short rendered");
+    }
+
+    #[test]
+    fn rendered_fallback_keeps_raw_body_or_empty_when_rendering_yields_nothing() {
+        let base = Url::parse("https://example.test/app").unwrap();
+        let raw = "<html><head><title>Raw shell</title></head><body><p>Raw fallback text.</p></body></html>";
+        let result = rendered_fallback(article(raw, &base).unwrap(), None);
+        assert_eq!(result.extraction_method, "body");
+        assert!(result.text.contains("Raw fallback text."));
+
+        let empty_page = RenderedPage {
+            html: "<html><body> </body></html>".into(),
+            url: base.clone(),
+        };
+        let result = rendered_fallback(article(raw, &base).unwrap(), Some(&empty_page));
+        assert_eq!(result.extraction_method, "body");
+        assert!(result.text.contains("Raw fallback text."));
+        assert_eq!(result.metadata.title, "Raw shell");
+
+        let empty = article("<html><body> </body></html>", &base).unwrap();
+        assert_eq!(empty.extraction_method, "empty");
+        let result = rendered_fallback(empty, Some(&empty_page));
+        assert_eq!(result.extraction_method, "empty");
+        assert_eq!(result.html, "");
+    }
+
+    #[test]
+    fn rendered_fallback_leaves_useful_static_extraction_untouched() {
+        let base = Url::parse("https://example.test/app").unwrap();
+        let prose =
+            "Static article content that is long enough for readability to keep it. ".repeat(4);
+        let raw = format!("<html><body><article><p>{prose}</p></article></body></html>");
+        let initial = article(&raw, &base).unwrap();
+        assert_eq!(initial.extraction_method, "readability");
+        assert!(!initial.needs_rendered_fallback());
+        let page = RenderedPage {
+            html: "<html><body><p>Replacement rendered text.</p></body></html>".into(),
+            url: base.clone(),
+        };
+        let result = rendered_fallback(initial, Some(&page));
+        assert_eq!(result.extraction_method, "readability");
+        assert!(result.text.contains("Static article content"));
+        assert!(!result.text.contains("Replacement rendered text"));
+
+        let body_prose =
+            "A static body fallback with enough text to count as useful content. ".repeat(4);
+        let raw = format!("<html><body><header><p>{body_prose}</p></header></body></html>");
+        let initial = article(&raw, &base).unwrap();
+        assert_eq!(initial.extraction_method, "body");
+        assert!(!initial.needs_rendered_fallback());
+        let result = rendered_fallback(initial, Some(&page));
+        assert_eq!(result.extraction_method, "body");
+        assert!(result.text.contains("static body fallback"));
+        assert!(!result.text.contains("Replacement rendered text"));
     }
 
     #[test]

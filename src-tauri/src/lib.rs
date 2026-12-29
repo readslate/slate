@@ -111,7 +111,11 @@ async fn get_article(id: String, state: State<'_, AppState>) -> Result<Article, 
 }
 
 #[tauri::command]
-async fn save_article(url: String, state: State<'_, AppState>) -> Result<Article, String> {
+async fn save_article(
+    app: tauri::AppHandle,
+    url: String,
+    state: State<'_, AppState>,
+) -> Result<Article, String> {
     let url = url.trim();
     let parsed = url
         .split_once("://")
@@ -123,10 +127,18 @@ async fn save_article(url: String, state: State<'_, AppState>) -> Result<Article
         return Err("Article already saved".into());
     }
     let (body, final_url) = extract::fetch(&state.client, parsed).await?;
+    let extraction_url = final_url.clone();
     let extracted =
-        tauri::async_runtime::spawn_blocking(move || extract::article(&body, &final_url))
+        tauri::async_runtime::spawn_blocking(move || extract::article(&body, &extraction_url))
             .await
             .map_err(|error| format!("Extract article: {error}"))??;
+    #[cfg(desktop)]
+    let extracted = if extracted.needs_rendered_fallback() {
+        let rendered = extract::render::page(&app, final_url).await;
+        extract::rendered_fallback(extracted, rendered.as_ref())
+    } else {
+        extracted
+    };
     state.with_library(|library| library.save(url, extracted))
 }
 
