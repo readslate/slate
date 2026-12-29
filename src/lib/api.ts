@@ -3,7 +3,6 @@ import type {
   ArticleDTO,
   ArticleListItem,
   ArticleSearchResult,
-  Endpoint,
   Highlight,
   ReadingProgress,
 } from "./article";
@@ -18,8 +17,8 @@ export function errorMessage(err: unknown): string {
 
 export const appApi = {
   listHighlights: (articleId: string) => invoke<Highlight[]>("list_highlights", { articleId }),
-  createHighlight: (articleId: string, start: Endpoint, end: Endpoint) =>
-    invoke<Highlight>("create_highlight", { articleId, start, end }),
+  createHighlight: (articleId: string, startOffset: number, endOffset: number, exact: string) =>
+    invoke<Highlight>("create_highlight", { articleId, startOffset, endOffset, exact }),
   deleteHighlight: (articleId: string, highlightId: string) =>
     invoke<void>("delete_highlight", { articleId, highlightId }),
   searchArticles: (query: string) => invoke<ArticleSearchResult[]>("search_articles", { query }),

@@ -36,7 +36,7 @@ Keyboard-centric navigation is an important UX direction, but individual shortcu
 
 ## Current Baseline
 
-Users can save articles from URLs and read them from a local SQLite library. Public Substack posts and X Articles use site-specific body extraction. They can search saved articles by title, site, or body across Library and Archive, move articles between the two collections, or permanently delete them. Library and Archive have their own list views. Opening an article switches to a dedicated reader with optional Contents and Highlights sidebars for supported articles. The Tauri backend reads the versioned article document format. The React reader renders structured blocks and retains a sanitized HTML fallback for older saved articles. Readers can save, revisit, and remove passage highlights in structured articles. Saved articles show reading progress and resume at the last saved position. Readers can customize article and code fonts, type size, line height, column width, and alignment.
+Users can save articles from URLs and read them from a local SQLite library. Public Substack posts and X Articles use site-specific body extraction. They can search saved articles by title, site, or body across Library and Archive, move articles between the two collections, or permanently delete them. Library and Archive have their own list views. Opening an article switches to a dedicated reader with optional Contents and Highlights sidebars. The backend extracts readable article HTML with `dom_smoothie`, normalizes it through a strict sanitizer, and stores it as the single article content format. The React reader renders that sanitized HTML, derives Contents from its headings, and supports text-offset highlights across every saved article. Readers can save, revisit, and remove passage highlights; unresolved highlights remain listed as unavailable. Saved articles show reading progress and resume at the last saved position. Readers can customize article and code fonts, type size, line height, column width, and alignment.
 
 Update this section when the baseline materially changes.
 
@@ -130,7 +130,7 @@ For each change:
 
 For a small, well-understood change, make the change directly and report the result.
 
-For a change that crosses package boundaries, changes the article document model, affects persisted data, or changes the Rust/React contract:
+For a change that crosses package boundaries, changes the article content format, affects persisted data, or changes the Rust/React contract:
 
 1. Investigate and explain the existing flow.
 2. Propose the smallest design, including important types/contracts and failure cases.

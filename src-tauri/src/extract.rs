@@ -1,9 +1,7 @@
-use crate::document::{safe_url, Block, Document, Inline};
 use dom_smoothie::{Config, Readability};
-use ego_tree::{iter::Edge, NodeRef};
 use encoding_rs::{Encoding, UTF_8};
 use reqwest::header::CONTENT_TYPE;
-use scraper::{ElementRef, Html, Node, Selector};
+use scraper::{ElementRef, Html, Selector};
 use std::time::Duration;
 use url::Url;
 
@@ -15,13 +13,11 @@ use sanitize::{Mode, Sanitized};
 
 const MAX_BODY: usize = 10 << 20;
 pub(super) const MAX_DOM_DEPTH: usize = 256;
-type DomNode<'a> = NodeRef<'a, Node>;
 
 pub struct Extracted {
     pub metadata: Metadata,
     pub html: String,
     pub text: String,
-    pub document: Option<Document>,
     pub extraction_method: String,
 }
 
@@ -177,7 +173,7 @@ pub fn article(source: &str, base: &Url) -> Result<Extracted, String> {
                 .filter(Sanitized::visible)
                 .ok_or("X did not provide readable content for this article")?;
             let metadata = Metadata::read(&page, scope, base, &structured);
-            return Ok(extracted(metadata, content, "x", base));
+            return Ok(extracted(metadata, content, "x"));
         }
     }
 
@@ -197,24 +193,23 @@ pub fn article(source: &str, base: &Url) -> Result<Extracted, String> {
             .filter(Sanitized::visible)
             .ok_or("Substack did not provide readable content for this post")?;
         let metadata = Metadata::read(&page, root, base, &structured);
-        return Ok(extracted(metadata, content, "substack", base));
+        return Ok(extracted(metadata, content, "substack"));
     }
 
     let metadata = Metadata::read(&page, scope, base, &structured);
     if let Some(content) = readability(source, base) {
-        return Ok(extracted(metadata, content, "readability", base));
+        return Ok(extracted(metadata, content, "readability"));
     }
     if let Some(body) = page.select(&select("body")).next() {
         if let Some(content) = sanitize::element(body, base, Mode::Body).filter(Sanitized::visible)
         {
-            return Ok(extracted(metadata, content, "body", base));
+            return Ok(extracted(metadata, content, "body"));
         }
     }
     Ok(Extracted {
         metadata,
         html: String::new(),
         text: String::new(),
-        document: None,
         extraction_method: "empty".into(),
     })
 }
@@ -231,13 +226,11 @@ fn readability(source: &str, base: &Url) -> Option<Sanitized> {
     sanitize::html(&article.content, base, Mode::Content).filter(Sanitized::useful)
 }
 
-fn extracted(metadata: Metadata, content: Sanitized, method: &str, base: &Url) -> Extracted {
-    let document = recover_document(&content.html, base, &metadata.title);
+fn extracted(metadata: Metadata, content: Sanitized, method: &str) -> Extracted {
     Extracted {
         metadata,
         html: content.html,
         text: content.text,
-        document,
         extraction_method: method.into(),
     }
 }
@@ -249,175 +242,8 @@ fn dominant_scope(page: &Html) -> ElementRef<'_> {
         .unwrap_or_else(|| page.root_element())
 }
 
-pub(crate) fn recover_document(html: &str, base: &Url, title: &str) -> Option<Document> {
-    let fragment = Html::parse_fragment(html);
-    let html = normalize_root(fragment.root_element(), base)?;
-    let fragment = Html::parse_fragment(&html);
-    let mut blocks = flow(*fragment.root_element(), true);
-    if blocks
-        .first()
-        .is_some_and(|first| first.kind == "heading" && title_key(&first.text) == title_key(title))
-    {
-        blocks.remove(0);
-    }
-    let document = Document::new(
-        blocks
-            .into_iter()
-            .flat_map(Block::with_readable_defaults)
-            .collect(),
-    );
-    let (length, _) = readable_body(&document.blocks);
-    (length > 0 && document.valid()).then_some(document)
-}
-
-fn normalize_root(root: ElementRef<'_>, base: &Url) -> Option<String> {
-    let mut depth = 0;
-    for edge in root.traverse() {
-        match edge {
-            Edge::Open(_) => {
-                depth += 1;
-                if depth > MAX_DOM_DEPTH {
-                    return None;
-                }
-            }
-            Edge::Close(_) => depth -= 1,
-        }
-    }
-    let mut html = String::new();
-    for child in root.children() {
-        normalize(child, base, &mut html);
-    }
-    Some(html)
-}
-
-fn readable_body(blocks: &[Block]) -> (usize, bool) {
-    let mut length = 0;
-    let mut prose = false;
-    for block in blocks {
-        if matches!(
-            block.kind.as_str(),
-            "paragraph" | "list_item" | "table_cell" | "code"
-        ) {
-            let plain_text = block.inlines.is_empty()
-                || block
-                    .inlines
-                    .iter()
-                    .any(|inline| inline.kind == "text" && metadata::usable(&inline.text));
-            if plain_text && metadata::usable(&block.text) {
-                length += block.text.chars().count();
-                prose |= block.kind == "paragraph";
-            }
-        }
-        let (child_length, child_prose) = readable_body(&block.children);
-        length += child_length;
-        prose |= child_prose;
-    }
-    (length, prose)
-}
-
-fn title_key(title: &str) -> String {
-    title
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
-}
-
 fn select(css: &str) -> Selector {
     Selector::parse(css).expect("valid static selector")
-}
-
-fn element_name(node: DomNode<'_>) -> &str {
-    node.value()
-        .as_element()
-        .map_or("", |element| element.name())
-}
-
-fn attributes(element: ElementRef<'_>) -> String {
-    format!(
-        "{} {}",
-        element.attr("class").unwrap_or_default(),
-        element.attr("id").unwrap_or_default()
-    )
-    .to_ascii_lowercase()
-}
-
-fn noisy(element: ElementRef<'_>) -> bool {
-    const TAGS: &[&str] = &[
-        "script", "style", "noscript", "template", "iframe", "form", "button", "input", "select",
-        "textarea", "nav", "header", "footer", "aside", "svg", "link", "meta", "object", "embed",
-        "picture", "source", "canvas", "video", "audio", "map", "area",
-    ];
-    const HINTS: &[&str] = &[
-        "advert",
-        "sponsor",
-        "promo",
-        "banner",
-        "newsletter",
-        "subscribe",
-        "subscription-widget",
-        "signup",
-        "share",
-        "social",
-        "related",
-        "recommended",
-        "comment",
-        "popup",
-        "modal",
-        "cookie",
-        "consent",
-        "paywall",
-        "breadcrumb",
-        "sidebar",
-        "widget",
-        "byline",
-        "author-box",
-    ];
-    let hints = attributes(element);
-    element.attr("hidden").is_some()
-        || element.attr("aria-hidden") == Some("true")
-        || TAGS.contains(&element.value().name())
-        || HINTS.iter().any(|hint| hints.contains(hint))
-}
-
-fn tracking_image(image: ElementRef<'_>) -> bool {
-    let src = image.attr("src").unwrap_or_default();
-    let hints = format!(
-        "{src} {} {}",
-        attributes(image),
-        image.attr("alt").unwrap_or_default()
-    )
-    .to_ascii_lowercase();
-    let tiny = |value: &str| {
-        value
-            .trim()
-            .trim_end_matches("px")
-            .parse::<u32>()
-            .is_ok_and(|pixels| (1..=2).contains(&pixels))
-    };
-    src.trim().is_empty()
-        || ["width", "height"].iter().any(|dimension| {
-            image.attr(dimension).is_some_and(tiny)
-                || image
-                    .attr("style")
-                    .unwrap_or_default()
-                    .split(';')
-                    .filter_map(|declaration| declaration.split_once(':'))
-                    .any(|(name, value)| name.trim().eq_ignore_ascii_case(dimension) && tiny(value))
-        })
-        || [
-            "tracking-pixel",
-            "tracking_pixel",
-            "pixel.gif",
-            "pixel.png",
-            "spacer",
-            "beacon",
-            "1x1",
-            "blank.gif",
-            "transparent.gif",
-        ]
-        .iter()
-        .any(|hint| hints.contains(hint))
 }
 
 fn escape(output: &mut String, text: &str) {
@@ -450,450 +276,12 @@ fn resolve(base: &Url, value: &str, allow_mail: bool) -> Option<Url> {
         .filter(|url| safe_url(url, allow_mail))
 }
 
-fn structural(tag: &str) -> bool {
-    matches!(
-        tag,
-        "p" | "div"
-            | "article"
-            | "main"
-            | "section"
-            | "h1"
-            | "h2"
-            | "h3"
-            | "h4"
-            | "h5"
-            | "h6"
-            | "ul"
-            | "ol"
-            | "li"
-            | "blockquote"
-            | "pre"
-            | "figure"
-            | "figcaption"
-            | "hr"
-            | "table"
-            | "thead"
-            | "tbody"
-            | "tfoot"
-            | "tr"
-            | "td"
-            | "th"
-    )
-}
-
-fn normalize(node: DomNode<'_>, base: &Url, output: &mut String) {
-    if let Node::Text(text) = node.value() {
-        escape(output, text);
-        return;
+pub(crate) fn safe_url(url: &Url, allow_mail: bool) -> bool {
+    match url.scheme() {
+        "http" | "https" => url.has_host(),
+        "mailto" => allow_mail && !url.path().is_empty(),
+        _ => false,
     }
-    let Some(element) = ElementRef::wrap(node) else {
-        return;
-    };
-    let source_tag = element.value().name();
-    if noisy(element) || (source_tag == "img" && tracking_image(element)) {
-        return;
-    }
-    let tag = match source_tag {
-        "div" | "main" | "article" | "section" => "div",
-        tag if structural(tag) => tag,
-        "code" | "a" | "strong" | "b" | "i" | "em" | "u" | "s" | "del" | "ins" | "mark"
-        | "small" | "sub" | "sup" | "img" | "br" | "time" => source_tag,
-        _ => {
-            for child in node.children() {
-                normalize(child, base, output);
-            }
-            return;
-        }
-    };
-    let image_src = element
-        .attr("src")
-        .and_then(|src| resolve(base, src, false));
-    if tag == "img" && image_src.is_none() {
-        return;
-    }
-    output.push('<');
-    output.push_str(tag);
-    let allowed: &[&str] = match tag {
-        "a" => &["title"],
-        "img" => &["alt", "title"],
-        "code" | "pre" => &["class"],
-        "time" => &["datetime"],
-        "td" | "th" => &["colspan", "rowspan"],
-        _ => &[],
-    };
-    for name in allowed {
-        if let Some(value) = element.attr(name) {
-            attr(output, name, value.trim());
-        }
-    }
-    if tag == "a" {
-        if let Some(href) = element
-            .attr("href")
-            .and_then(|href| resolve(base, href, true))
-        {
-            attr(output, "href", href.as_str());
-        }
-    }
-    if let Some(src) = image_src.filter(|_| tag == "img") {
-        attr(output, "src", src.as_str());
-    }
-    output.push('>');
-    if matches!(tag, "br" | "hr" | "img") {
-        return;
-    }
-    if tag == "pre" {
-        let only_code = node
-            .children()
-            .filter(|child| !matches!(child.value(), Node::Text(text) if text.trim().is_empty()))
-            .collect::<Vec<_>>();
-        if let [code] = &only_code[..] {
-            if let Some(code) =
-                ElementRef::wrap(*code).filter(|element| element.value().name() == "code")
-            {
-                output.push_str("<code");
-                if let Some(class) = code.attr("class") {
-                    attr(output, "class", class);
-                }
-                output.push('>');
-                escape(output, &pre_text(*code));
-                output.push_str("</code></pre>");
-                return;
-            }
-        }
-        escape(output, &pre_text(node));
-    } else {
-        for child in node.children() {
-            normalize(child, base, output);
-        }
-    }
-    output.push_str("</");
-    output.push_str(tag);
-    output.push('>');
-}
-
-fn pre_text(node: DomNode<'_>) -> String {
-    let mut out = String::new();
-    for child in node.children() {
-        if let Node::Text(text) = child.value() {
-            out.push_str(text);
-        }
-        if let Some(element) = ElementRef::wrap(child).filter(|element| !noisy(*element)) {
-            let name = element.value().name();
-            if name == "br" {
-                out.push('\n');
-                continue;
-            }
-            let line = structural(name);
-            if line && !out.is_empty() && !out.ends_with('\n') {
-                out.push('\n');
-            }
-            let text = pre_text(child);
-            out.push_str(&text);
-            if line && !text.is_empty() && !text.ends_with('\n') {
-                out.push('\n');
-            }
-        }
-    }
-    out
-}
-
-fn flow(node: DomNode<'_>, allow_images: bool) -> Vec<Block> {
-    let mut blocks = Vec::new();
-    let mut inlines = Vec::new();
-    flow_children(node, allow_images, &mut blocks, &mut inlines);
-    flush(&mut blocks, &mut inlines);
-    blocks
-}
-
-fn flow_children(
-    node: DomNode<'_>,
-    allow_images: bool,
-    blocks: &mut Vec<Block>,
-    inlines: &mut Vec<Inline>,
-) {
-    for child in node.children() {
-        let tag = element_name(child);
-        if structural(tag) || tag == "img" {
-            flush(blocks, inlines);
-            blocks.extend(convert(child, allow_images));
-        } else if child
-            .descendants()
-            .skip(1)
-            .any(|nested| structural(element_name(nested)) || element_name(nested) == "img")
-        {
-            flow_children(child, allow_images, blocks, inlines);
-        } else {
-            collect_inline(child, &[], "", inlines);
-        }
-    }
-}
-
-fn flush(blocks: &mut Vec<Block>, pending: &mut Vec<Inline>) {
-    let mut part = Vec::new();
-    for item in std::mem::take(pending) {
-        if item.kind == "break"
-            && part
-                .last()
-                .is_some_and(|last: &Inline| last.kind == "break")
-        {
-            push_paragraph(blocks, std::mem::take(&mut part));
-        } else {
-            part.push(item);
-        }
-    }
-    push_paragraph(blocks, part);
-}
-
-fn push_paragraph(blocks: &mut Vec<Block>, inlines: Vec<Inline>) {
-    let mut block = Block::new("paragraph");
-    block.set_inlines(trim_inlines(inlines));
-    if !block.text.trim().is_empty() {
-        blocks.push(block);
-    }
-}
-
-fn collect_inline(node: DomNode<'_>, marks: &[String], href: &str, out: &mut Vec<Inline>) {
-    if let Node::Text(text) = node.value() {
-        let mut sanitized = String::new();
-        for character in text.chars() {
-            if matches!(character, ' ' | '\t' | '\n' | '\r' | '\x0c') {
-                if !sanitized.ends_with(' ') {
-                    sanitized.push(' ');
-                }
-            } else {
-                sanitized.push(character);
-            }
-        }
-        if out
-            .last()
-            .is_none_or(|previous| previous.kind == "break" || previous.text.ends_with(' '))
-        {
-            sanitized = sanitized.trim_start_matches(' ').to_owned();
-        }
-        if sanitized.is_empty() {
-            return;
-        }
-        let kind = if href.is_empty() { "text" } else { "link" };
-        if let Some(previous) = out.last_mut().filter(|previous| {
-            previous.kind == kind && previous.marks == marks && previous.href == href
-        }) {
-            previous.text.push_str(&sanitized);
-        } else {
-            out.push(Inline {
-                kind: kind.into(),
-                text: sanitized,
-                href: href.into(),
-                marks: marks.to_vec(),
-            });
-        }
-        return;
-    }
-    let Some(element) = ElementRef::wrap(node) else {
-        return;
-    };
-    let tag = element.value().name();
-    if tag == "br" {
-        out.push(Inline {
-            kind: "break".into(),
-            ..Inline::default()
-        });
-        return;
-    }
-    if tag == "img" {
-        return;
-    }
-    let mark = match tag {
-        "b" | "strong" => "bold",
-        "i" | "em" => "italic",
-        "code" => "code",
-        _ => "",
-    };
-    let mut marks = marks.to_vec();
-    if !mark.is_empty() && !marks.iter().any(|existing| existing == mark) {
-        marks.push(mark.into());
-    }
-    let href = if tag == "a" {
-        element.attr("href").unwrap_or_default()
-    } else {
-        href
-    };
-    for child in node.children() {
-        collect_inline(child, &marks, href, out);
-    }
-}
-
-fn trim_inlines(mut inlines: Vec<Inline>) -> Vec<Inline> {
-    let meaningful = |inline: &Inline| inline.kind != "break" && !inline.text.trim().is_empty();
-    let Some(first) = inlines.iter().position(meaningful) else {
-        return Vec::new();
-    };
-    let last = inlines.iter().rposition(meaningful).unwrap_or(first);
-    inlines.truncate(last + 1);
-    inlines.drain(..first);
-    for index in 0..inlines.len() {
-        let before_break = inlines
-            .get(index + 1)
-            .is_some_and(|next| next.kind == "break");
-        let after_break = index > 0 && inlines[index - 1].kind == "break";
-        let last = index + 1 == inlines.len();
-        let mut text = inlines[index].text.as_str();
-        if index == 0 || after_break {
-            text = text.trim_start_matches(' ');
-        }
-        if last || before_break {
-            text = text.trim_end_matches(' ');
-        }
-        inlines[index].text = text.to_owned();
-    }
-    inlines.retain(|inline| inline.kind == "break" || !inline.text.is_empty());
-    inlines
-}
-
-fn inline_children(node: DomNode<'_>) -> Vec<Inline> {
-    let mut inlines = Vec::new();
-    for child in node.children() {
-        collect_inline(child, &[], "", &mut inlines);
-    }
-    trim_inlines(inlines)
-}
-
-fn convert(node: DomNode<'_>, allow_images: bool) -> Vec<Block> {
-    let Some(element) = ElementRef::wrap(node) else {
-        return Vec::new();
-    };
-    let tag = element.value().name();
-    let block = match tag {
-        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
-            let mut heading = Block::new("heading");
-            heading.level = tag[1..].parse().ok();
-            heading.set_inlines(inline_children(node));
-            if heading.text.is_empty() {
-                return Vec::new();
-            }
-            heading
-        }
-        "blockquote" => {
-            let mut quote = Block::new("quote");
-            quote.children = flow(node, allow_images);
-            if quote.children.is_empty() {
-                return Vec::new();
-            }
-            quote
-        }
-        "ul" | "ol" => {
-            let mut list = Block::new("list");
-            list.ordered = (tag == "ol").then_some(true);
-            for child in node.children().filter(|child| element_name(*child) == "li") {
-                let mut item = Block::new("list_item");
-                let mut content = flow(child, allow_images);
-                if content
-                    .first()
-                    .is_some_and(|first| first.kind == "paragraph")
-                {
-                    item.set_inlines(content.remove(0).inlines);
-                }
-                item.children = content;
-                if !item.text.is_empty() || !item.children.is_empty() {
-                    list.children.push(item);
-                }
-            }
-            if list.children.is_empty() {
-                return Vec::new();
-            }
-            list
-        }
-        "pre" => {
-            let mut code = Block::new("code");
-            code.text = pre_text(node).trim_matches('\n').to_owned();
-            if code.text.trim().is_empty() {
-                return Vec::new();
-            }
-            let class = element
-                .select(&select("code"))
-                .next()
-                .and_then(|code| code.attr("class"))
-                .or(element.attr("class"))
-                .unwrap_or_default();
-            code.language = class
-                .split_whitespace()
-                .find_map(|class| {
-                    class
-                        .strip_prefix("language-")
-                        .or_else(|| class.strip_prefix("lang-"))
-                })
-                .unwrap_or_default()
-                .into();
-            code
-        }
-        "img" if allow_images => image(element),
-        "img" => return Vec::new(),
-        "figure" if allow_images => {
-            let Some(img) = element.select(&select("img")).next() else {
-                return flow(node, allow_images);
-            };
-            let mut photo = image(img);
-            if let Some(caption) = element.select(&select("figcaption")).next() {
-                photo.set_inlines(inline_children(*caption));
-            }
-            photo
-        }
-        "hr" => Block::new("divider"),
-        "table" => {
-            let rows: Vec<_> = element
-                .select(&select("tr"))
-                .filter(|row| {
-                    row.ancestors()
-                        .find(|parent| element_name(*parent) == "table")
-                        .is_some_and(|parent| parent.id() == node.id())
-                })
-                .collect();
-            let data_table = rows
-                .iter()
-                .any(|row| row.children().any(|child| element_name(child) == "th"));
-            if !data_table {
-                return flow(node, false);
-            }
-            let mut table = Block::new("table");
-            for row in rows {
-                let mut converted = Block::new("table_row");
-                for cell in row
-                    .children()
-                    .filter_map(ElementRef::wrap)
-                    .filter(|cell| matches!(cell.value().name(), "td" | "th"))
-                {
-                    let mut block = Block::new("table_cell");
-                    block.header = (cell.value().name() == "th").then_some(true);
-                    block.col_span = Some(span(cell, "colspan"));
-                    block.row_span = Some(span(cell, "rowspan"));
-                    block.set_inlines(inline_children(*cell));
-                    converted.children.push(block);
-                }
-                if !converted.children.is_empty() {
-                    table.children.push(converted);
-                }
-            }
-            if table.children.is_empty() {
-                return Vec::new();
-            }
-            table
-        }
-        _ => return flow(node, allow_images),
-    };
-    vec![block]
-}
-
-fn span(cell: ElementRef<'_>, name: &str) -> u32 {
-    cell.attr(name)
-        .and_then(|span| span.parse::<u32>().ok())
-        .filter(|span| *span > 0)
-        .unwrap_or(1)
-}
-
-fn image(element: ElementRef<'_>) -> Block {
-    let mut image = Block::new("image");
-    image.src = element.attr("src").unwrap_or_default().into();
-    image.alt = element.attr("alt").unwrap_or_default().into();
-    image
 }
 
 #[cfg(test)]

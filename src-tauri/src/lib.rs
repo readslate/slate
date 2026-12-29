@@ -1,8 +1,7 @@
-mod document;
 mod extract;
 mod library;
 
-use library::highlights::{Endpoint, Highlight};
+use library::highlights::Highlight;
 use library::{Article, ArticleListItem, Library, ReadingProgress, SearchResult};
 use std::sync::Mutex;
 use tauri::{Manager, State};
@@ -35,11 +34,14 @@ async fn list_highlights(
 #[tauri::command]
 async fn create_highlight(
     article_id: String,
-    start: Endpoint,
-    end: Endpoint,
+    start_offset: u32,
+    end_offset: u32,
+    exact: String,
     state: State<'_, AppState>,
 ) -> Result<Highlight, String> {
-    state.with_library(|library| library.create_highlight(&article_id, start, end))
+    state.with_library(|library| {
+        library.create_highlight(&article_id, start_offset, end_offset, &exact)
+    })
 }
 
 #[tauri::command]
@@ -115,7 +117,7 @@ async fn save_article(url: String, state: State<'_, AppState>) -> Result<Article
         .split_once("://")
         .and_then(|(_, authority)| (!authority.starts_with('/')).then_some(()))
         .and_then(|()| Url::parse(url).ok())
-        .filter(|parsed| document::safe_url(parsed, false))
+        .filter(|parsed| extract::safe_url(parsed, false))
         .ok_or("Enter a full URL starting with http:// or https://")?;
     if state.with_library(|library| library.contains(url).map_err(library::sql_error))? {
         return Err("Article already saved".into());
@@ -132,7 +134,7 @@ async fn save_article(url: String, state: State<'_, AppState>) -> Result<Article
 fn open_article_link(app: tauri::AppHandle, url: String) -> Result<(), String> {
     let parsed = Url::parse(&url)
         .ok()
-        .filter(|url| document::safe_url(url, true))
+        .filter(|url| extract::safe_url(url, true))
         .ok_or("Unsupported link")?;
     app.opener()
         .open_url(parsed.as_str(), None::<&str>)

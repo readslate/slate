@@ -6,6 +6,27 @@ export interface ContentsHeading {
   label: string;
 }
 
+export function collectHeadings(root: ParentNode): ContentsHeading[] {
+  const headings = [...root.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6")];
+  const collected: ContentsHeading[] = [];
+  headings.forEach((heading, index) => {
+    const label = (heading.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (!label) return;
+    let id = heading.dataset.textBlock;
+    if (!id) {
+      id = `heading-${index + 1}`;
+      heading.dataset.textBlock = id;
+    }
+    heading.tabIndex = -1;
+    collected.push({
+      id,
+      level: Number(heading.tagName.slice(1)),
+      label,
+    });
+  });
+  return collected;
+}
+
 export function ReaderContents({
   headings,
   latest,

@@ -11,17 +11,20 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { DocumentView } from "./document-view";
+import { ArticleContent } from "./article-content";
 import { Icon } from "./icons";
+import { collectHeadings, type ContentsHeading } from "./reader-contents";
 import { appApi, errorMessage } from "@/lib/api";
-import type { ArticleDocument, Highlight } from "@/lib/article";
+import type { Highlight } from "@/lib/article";
 import { highlightWidthBounds } from "@/lib/highlight-width";
+import { paintHighlights, textStream } from "@/lib/highlights";
 import { paragraphHighlight, selectedPassage, type Passage } from "@/lib/selection";
 
 interface Props {
   articleId: string;
-  document: ArticleDocument;
+  contentHtml: string;
   panel: boolean;
+  onHeadings: (headings: ContentsHeading[]) => void;
   contents: ReactNode;
   highlightsLatest: boolean;
   closePanel: () => void;
@@ -41,8 +44,9 @@ interface HighlightMenu {
 
 export function HighlightReader({
   articleId,
-  document: article,
+  contentHtml,
   panel,
+  onHeadings,
   contents,
   highlightsLatest,
   closePanel,
@@ -53,6 +57,7 @@ export function HighlightReader({
   scrollRef,
 }: Props) {
   const body = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
   const action = useRef<HTMLButtonElement>(null);
   const trash = useRef<HTMLButtonElement>(null);
   const resizeDrag = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
@@ -89,6 +94,15 @@ export function HighlightReader({
     };
   }, [reload]);
 
+  useLayoutEffect(() => {
+    const root = content.current;
+    onHeadings(root ? collectHeadings(root) : []);
+  }, [contentHtml, onHeadings]);
+
+  useLayoutEffect(() => {
+    if (content.current) paintHighlights(content.current, items);
+  }, [items, contentHtml]);
+
   useEffect(() => {
     let dragging = false;
     const readSelection = () => {
@@ -96,11 +110,11 @@ export function HighlightReader({
         menu ||
         busy ||
         dragging ||
-        !body.current ||
+        !content.current ||
         (action.current && document.activeElement === action.current)
       )
         return;
-      setPassage(selectedPassage(body.current));
+      setPassage(selectedPassage(content.current));
     };
     const down = (event: PointerEvent) => {
       dragging = body.current?.contains(event.target as Node) ?? false;
@@ -193,13 +207,21 @@ export function HighlightReader({
     }
   }, [actionError, busy, passage]);
 
-  async function save(target: Pick<Passage, "start" | "end">, clearSelection: boolean) {
+  async function save(target: Pick<Passage, "startOffset" | "endOffset">, clearSelection: boolean) {
     if (busy) return;
+    const root = content.current;
+    if (!root) return;
+    const exact = textStream(root).slice(target.startOffset, target.endOffset);
     setBusy(true);
     setActionError("");
     try {
-      const saved = await appApi.createHighlight(articleId, target.start, target.end);
-      if (!body.current) return;
+      const saved = await appApi.createHighlight(
+        articleId,
+        target.startOffset,
+        target.endOffset,
+        exact,
+      );
+      if (!content.current) return;
       setItems((current) => [...current.filter((h) => h.id !== saved.id), saved]);
       if (clearSelection) {
         window.getSelection()?.removeAllRanges();
@@ -207,7 +229,7 @@ export function HighlightReader({
       }
       await reload();
     } catch (err) {
-      if (!body.current) return;
+      if (!content.current) return;
       setActionError(errorMessage(err));
     } finally {
       setBusy(false);
@@ -255,7 +277,7 @@ export function HighlightReader({
   }
 
   function jump(id: string) {
-    const mark = body.current?.querySelector<HTMLElement>(
+    const mark = content.current?.querySelector<HTMLElement>(
       `[data-highlight-id="${CSS.escape(id)}"]`,
     );
     if (window.matchMedia("(width < 960px)").matches) closePanel();
@@ -337,10 +359,9 @@ export function HighlightReader({
               )
             )
               return;
-            const block = body.current?.querySelector<HTMLElement>(
-              "p[data-reader-current] > [data-text-block]",
-            );
-            const target = block && paragraphHighlight(block);
+            const root = content.current;
+            const paragraph = root?.querySelector<HTMLElement>("p[data-reader-current]");
+            const target = root && paragraph ? paragraphHighlight(root, paragraph) : null;
             if (!target) return;
             event.preventDefault();
             void save(target, false);
@@ -349,7 +370,7 @@ export function HighlightReader({
           <article className="reader-page">
             {header}
             <div ref={body} onContextMenu={openHighlightMenu}>
-              <DocumentView document={article} highlights={items} />
+              <ArticleContent ref={content} html={contentHtml} />
             </div>
           </article>
           {passage && (
@@ -444,12 +465,12 @@ export function HighlightReader({
                   <button
                     data-list-item
                     className="highlight-quote"
-                    disabled={!item.spans.length}
+                    disabled={!item.resolved}
                     onClick={() => jump(item.id)}
                   >
                     {item.selectedText}
                   </button>
-                  {!item.spans.length && <p>Passage unavailable</p>}
+                  {!item.resolved && <p>Passage unavailable</p>}
                   <button
                     className="toolbar-button"
                     disabled={busy || loading}

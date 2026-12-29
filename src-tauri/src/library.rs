@@ -1,14 +1,12 @@
 pub mod highlights;
-use crate::{
-    document::{Block, Document},
-    extract::{
-        metadata::{author_name, description_text, hostname, normalize, usable},
-        Extracted,
-    },
+use crate::extract::{
+    metadata::{author_name, description_text, hostname, normalize, usable},
+    Extracted,
 };
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 use rusqlite_migration::{Migrations, M};
+use scraper::{Html, Selector};
 use serde::{Deserialize, Serialize};
 use std::{path::Path, time::Duration};
 use uuid::Uuid;
@@ -45,7 +43,6 @@ pub struct Article {
     published_at: Option<String>,
     modified_at: Option<String>,
     content_html: String,
-    document: Option<Document>,
     word_count: i64,
     reading_time_seconds: i64,
     status: String,
@@ -102,7 +99,7 @@ impl Library {
 
     pub fn list(&self, archived: bool) -> rusqlite::Result<Vec<ArticleListItem>> {
         let mut statement = self.db.prepare(
-            "SELECT id, title, description, url, created_at, reading_time_seconds, document_json, content_text
+            "SELECT id, title, description, url, created_at, reading_time_seconds, content_html, content_text
              FROM articles WHERE (archived_at IS NOT NULL) = ?1
              ORDER BY COALESCE(archived_at, created_at) DESC, id DESC",
         )?;
@@ -117,7 +114,7 @@ impl Library {
         }
         let mut statement = self.db.prepare(
             "SELECT a.id, a.title, a.description, a.url, a.created_at, a.reading_time_seconds,
-                    a.archived_at IS NOT NULL, p.name, a.content_text, a.document_json
+                    a.archived_at IS NOT NULL, p.name, a.content_text, a.content_html
              FROM articles a LEFT JOIN publishers p ON p.id = a.publisher_id
              ORDER BY a.created_at DESC, a.id DESC",
         )?;
@@ -151,54 +148,29 @@ impl Library {
     }
 
     pub fn get(&self, id: &str) -> rusqlite::Result<Option<Article>> {
-        let result = self.db.query_row(&format!("SELECT a.id, a.url, a.canonical_url, a.title, a.description, p.name,
-            {AUTHORS}, {TAGS}, a.published_at, a.modified_at, a.content_html, a.document_json, a.word_count,
+        self.db.query_row(&format!("SELECT a.id, a.url, a.canonical_url, a.title, a.description, p.name,
+            {AUTHORS}, {TAGS}, a.published_at, a.modified_at, a.content_html, a.word_count,
             a.reading_time_seconds, a.status, a.language, a.created_at, a.archived_at IS NOT NULL,
             progress.article_id, progress.block_id, progress.block_fraction, progress.fraction FROM articles a
             LEFT JOIN article_progress progress ON progress.article_id = a.id
             LEFT JOIN publishers p ON p.id = a.publisher_id WHERE a.id = ?1"), [id], |row| {
             let url: String = row.get(1)?;
             let site = source_host(&url);
-            let stored = row.get::<_, Option<String>>(11)?;
-            let document = stored.as_deref().and_then(Document::from_json);
-            let title = display_title(&text(row, 3)?, document.as_ref(), &site);
+            let title = display_title(&text(row, 3)?, &site);
             let description = description_text(&text(row, 4)?, &title).unwrap_or_default();
             let publisher = normalize(&text(row, 5)?);
-            Ok((Article {
+            Ok(Article {
                 id: row.get(0)?, url, canonical_url: text(row, 2)?, title,
                 description, publisher: if usable(&publisher) { publisher } else { String::new() }, site,
                 authors: names(row, 6)?.into_iter().filter_map(author_name).collect(), tags: names(row, 7)?,
                 published_at: row.get(8)?, modified_at: row.get(9)?, content_html: row.get(10)?,
-                document,
-                word_count: row.get(12)?, reading_time_seconds: row.get(13)?, status: row.get(14)?,
-                language: text(row, 15)?, created_at: row.get(16)?, archived: row.get(17)?,
-                progress: if row.get::<_, Option<String>>(18)?.is_some() {
-                    Some(ReadingProgress { block_id: row.get(19)?, block_fraction: row.get(20)?, fraction: row.get(21)? })
+                word_count: row.get(11)?, reading_time_seconds: row.get(12)?, status: row.get(13)?,
+                language: text(row, 14)?, created_at: row.get(15)?, archived: row.get(16)?,
+                progress: if row.get::<_, Option<String>>(17)?.is_some() {
+                    Some(ReadingProgress { block_id: row.get(18)?, block_fraction: row.get(19)?, fraction: row.get(20)? })
                 } else { None },
-            }, stored.is_none()))
-        }).optional()?;
-        let Some((mut article, missing_document)) = result else {
-            return Ok(None);
-        };
-        if missing_document {
-            if let Ok(base) =
-                url::Url::parse(&article.canonical_url).or_else(|_| url::Url::parse(&article.url))
-            {
-                if let Some(document) =
-                    crate::extract::recover_document(&article.content_html, &base, &article.title)
-                {
-                    let json = serde_json::to_string(&document).map_err(|error| {
-                        rusqlite::Error::ToSqlConversionFailure(Box::new(error))
-                    })?;
-                    self.db.execute(
-                        "UPDATE articles SET document_json = ?2 WHERE id = ?1 AND document_json IS NULL",
-                        params![id, json],
-                    )?;
-                    article.document = Some(document);
-                }
-            }
-        }
-        Ok(Some(article))
+            })
+        }).optional()
     }
 
     pub fn save_progress(
@@ -247,12 +219,6 @@ impl Library {
 
     pub fn save(&mut self, url: &str, extracted: Extracted) -> Result<Article, String> {
         let metadata = extracted.metadata;
-        let document_json = extracted
-            .document
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()
-            .map_err(|err| format!("Encode article document: {err}"))?;
         let id = Uuid::new_v4().simple().to_string();
         let now = Utc::now().format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string();
         let words = extracted
@@ -295,11 +261,11 @@ impl Library {
         };
         transaction.execute("INSERT INTO articles (id, url, canonical_url, title, description, publisher_id,
             published_at, modified_at, content_html, content_text, word_count, reading_time_seconds, language,
-            extraction_method, created_at, updated_at, fetched_at, document_json)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15, ?15, ?16)",
+            extraction_method, created_at, updated_at, fetched_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15, ?15)",
             params![id, url, metadata.canonical_url, metadata.title, metadata.description, publisher,
                 metadata.published_at, metadata.modified_at, extracted.html, extracted.text, words, reading_seconds,
-                metadata.language, extracted.extraction_method, now, document_json]).map_err(sql_error)?;
+                metadata.language, extracted.extraction_method, now]).map_err(sql_error)?;
         for (index, author) in metadata.authors.iter().enumerate() {
             let author_id = related_id(&transaction, Related::Author, author).map_err(sql_error)?;
             transaction.execute("INSERT INTO article_authors (article_id, author_id, author_order) VALUES (?1, ?2, ?3)
@@ -339,16 +305,10 @@ fn source_host(url: &str) -> String {
         .unwrap_or_default()
 }
 
-fn display_title(stored: &str, document: Option<&Document>, site: &str) -> String {
+fn display_title(stored: &str, site: &str) -> String {
     let title = normalize(stored);
     if usable(&title) {
         return title;
-    }
-    if let Some(heading) = document
-        .and_then(|doc| doc.blocks.first())
-        .filter(|block| block.kind == "heading" && usable(&block.text))
-    {
-        return normalize(&heading.text);
     }
     if site.is_empty() {
         "Untitled".into()
@@ -357,24 +317,13 @@ fn display_title(stored: &str, document: Option<&Document>, site: &str) -> Strin
     }
 }
 
-fn first_paragraph(blocks: &[Block]) -> Option<&str> {
-    for block in blocks {
-        if block.kind == "paragraph"
-            && block.text.chars().any(char::is_alphabetic)
-            && usable(&block.text)
-            && block.inlines.iter().any(|inline| {
-                inline.kind == "text"
-                    && !inline.marks.iter().any(|mark| mark == "code")
-                    && inline.text.chars().any(char::is_alphabetic)
-            })
-        {
-            return Some(&block.text);
-        }
-        if let Some(paragraph) = first_paragraph(&block.children) {
-            return Some(paragraph);
-        }
-    }
-    None
+fn first_paragraph(html: &str) -> Option<String> {
+    let fragment = Html::parse_fragment(html);
+    let selector = Selector::parse("p[data-text-block]").expect("valid static selector");
+    fragment
+        .select(&selector)
+        .map(|element| normalize(&element.text().collect::<String>()))
+        .find(|text| usable(text) && text.chars().any(char::is_alphabetic))
 }
 
 fn excerpt(value: &str) -> String {
@@ -397,38 +346,24 @@ fn excerpt(value: &str) -> String {
 
 fn list_item(
     row: &Row<'_>,
-    document_column: usize,
+    html_column: usize,
     text_column: usize,
 ) -> rusqlite::Result<ArticleListItem> {
     let url: String = row.get(3)?;
     let site = source_host(&url);
-    let stored_title = normalize(&text(row, 1)?);
-    let missing_title = !usable(&stored_title);
-    let stored_description = text(row, 2)?;
-    let mut title = display_title(&stored_title, None, &site);
-    let mut description = description_text(&stored_description, &title);
-    let document = if missing_title || description.is_none() {
-        row.get::<_, Option<String>>(document_column)?
-            .as_deref()
-            .and_then(Document::from_json)
-    } else {
-        None
-    };
-    if missing_title {
-        title = display_title(&stored_title, document.as_ref(), &site);
-        description = description_text(&stored_description, &title);
-    }
+    let title = display_title(&text(row, 1)?, &site);
+    let description = description_text(&text(row, 2)?, &title);
     let excerpt = if let Some(description) = description {
         excerpt(&description)
-    } else if let Some(document) = &document {
-        excerpt(first_paragraph(&document.blocks).unwrap_or_default())
     } else {
+        let html: &str = row.get_ref(html_column)?.as_str()?;
         let body: &str = row.get_ref(text_column)?.as_str()?;
-        excerpt(
+        let paragraph = first_paragraph(html).or_else(|| {
             body.split("\n\n")
                 .find(|part| usable(part) && part.chars().any(char::is_alphabetic))
-                .unwrap_or_default(),
-        )
+                .map(str::to_owned)
+        });
+        excerpt(paragraph.as_deref().unwrap_or_default())
     };
     let seconds: i64 = row.get(5)?;
     Ok(ArticleListItem {
@@ -563,15 +498,15 @@ mod tests {
     }
 
     #[test]
-    fn derives_list_excerpts_without_changing_saved_documents_or_reader_subtitles() {
+    fn derives_list_excerpts_without_changing_saved_content_or_reader_subtitles() {
         let mut library = Library::open(Path::new(":memory:")).unwrap();
         let url = Url::parse("https://www.notebook.test/notes/backups").unwrap();
         let source = include_str!("../tests/fixtures/sparse-blog.html");
         let saved = library
             .save(url.as_str(), extract::article(source, &url).unwrap())
             .unwrap();
-        let document = serde_json::to_string(&saved.document).unwrap();
         assert!(saved.description.is_empty());
+        assert!(saved.content_html.contains("data-text-block"));
         let item = library.list(false).unwrap().remove(0);
         assert_eq!(item.site, "notebook.test");
         assert_eq!(
@@ -583,7 +518,7 @@ mod tests {
         let result = library.search("verified a restore").unwrap().remove(0);
         assert_eq!(result.article.excerpt, item.excerpt);
         let reopened = library.get(&saved.id).unwrap().unwrap();
-        assert_eq!(serde_json::to_string(&reopened.document).unwrap(), document);
+        assert_eq!(reopened.content_html, saved.content_html);
         assert!(reopened.description.is_empty());
 
         library.db.execute(
@@ -639,7 +574,7 @@ mod tests {
     }
 
     #[test]
-    fn saves_documents_and_deduplicates_canonical_urls() {
+    fn saves_html_and_deduplicates_canonical_urls() {
         let mut library = Library::open(Path::new(":memory:")).unwrap();
         let source = r#"<title>Library test</title><meta name="author" content="Ada, Lin">
             <meta property="og:site_name" content="Slate"><meta name="keywords" content="systems, tests">
@@ -649,7 +584,7 @@ mod tests {
         let url = Url::parse("https://example.test/article").unwrap();
         let extract = || extract::article(source, &url).unwrap();
         let saved = library.save(url.as_str(), extract()).unwrap();
-        assert!(saved.document.is_some());
+        assert!(saved.content_html.contains("data-text-block=\"b1\""));
         assert_eq!(saved.authors, ["Ada", "Lin"]);
         assert_eq!(saved.tags, ["systems", "tests"]);
         assert_eq!(saved.publisher, "Slate");
@@ -663,15 +598,8 @@ mod tests {
         assert_eq!(items[0].created_at, saved.created_at);
         assert_eq!(items[0].reading_time, 1);
         assert_eq!(
-            library
-                .get(&saved.id)
-                .unwrap()
-                .unwrap()
-                .document
-                .unwrap()
-                .blocks[0]
-                .id,
-            "b1"
+            library.get(&saved.id).unwrap().unwrap().content_html,
+            saved.content_html
         );
         library.set_archived(&saved.id, true).unwrap();
         assert!(library.contains(url.as_str()).unwrap());
@@ -683,58 +611,58 @@ mod tests {
     }
 
     #[test]
-    fn restores_highlights_for_multi_paragraph_lists() {
-        let library = Library::open(Path::new(":memory:")).unwrap();
+    fn highlights_saved_html_across_blocks() {
+        let mut library = Library::open(Path::new(":memory:")).unwrap();
         let body = "<article><ul><li><p>First paragraph in the entry.</p><p>Second paragraph in the same entry.</p></li></ul></article>";
         let url = Url::parse("https://example.test/post").unwrap();
         let fresh = extract::article(body, &url).unwrap();
-        let original = serde_json::to_value(fresh.document.as_ref().unwrap()).unwrap();
         library.db.execute(
             "INSERT INTO articles (id, url, title, content_html, content_text, created_at, updated_at, fetched_at)
              VALUES ('old', ?1, 'Saved', ?2, ?3, 'now', 'now', 'now')",
             params![url.as_str(), fresh.html, fresh.text],
         ).unwrap();
 
-        let recovered = library.get("old").unwrap().unwrap();
-        let document = recovered.document.unwrap();
-        assert_eq!(serde_json::to_value(&document).unwrap(), original);
-        let item = &document.blocks[0].children[0];
-        assert_eq!(item.text, "First paragraph in the entry.");
-        assert_eq!(item.children[0].text, "Second paragraph in the same entry.");
-        let point = |block_id: &str| {
-            serde_json::from_value(serde_json::json!({
-                "blockId": block_id, "offset": 4,
-            }))
-            .unwrap()
-        };
-        let mut library = library;
+        let saved = library.get("old").unwrap().unwrap();
+        assert_eq!(saved.content_html, fresh.html);
+        let fragment = Html::parse_fragment(&fresh.html);
+        let stream = fragment
+            .tree
+            .root()
+            .descendants()
+            .filter_map(|node| match node.value() {
+                scraper::Node::Text(text) => Some(text.to_string()),
+                _ => None,
+            })
+            .collect::<String>();
+        let exact = "entry.Second";
+        let start = stream.find(exact).unwrap() as u32;
         library
-            .create_highlight("old", point(&item.id), point(&item.children[0].id))
+            .create_highlight("old", start, start + exact.len() as u32, exact)
             .unwrap();
-        let reread = library.get("old").unwrap().unwrap();
+        let highlights = library.highlights("old").unwrap();
+        assert_eq!(highlights.len(), 1);
         assert_eq!(
-            serde_json::to_value(reread.document).unwrap(),
-            serde_json::to_value(document).unwrap()
+            serde_json::to_value(&highlights[0]).unwrap()["resolved"],
+            serde_json::json!(true)
         );
-        assert_eq!(library.highlights("old").unwrap().len(), 1);
+        assert_eq!(
+            library.get("old").unwrap().unwrap().content_html,
+            fresh.html
+        );
     }
 
     #[test]
-    fn recovers_html_only_articles_but_keeps_unsupported_documents_in_fallback() {
+    fn reads_stored_html_without_rewriting_it() {
         let library = Library::open(Path::new(":memory:")).unwrap();
         library.db.execute_batch("INSERT INTO articles (id, url, title, content_html, content_text, created_at, updated_at, fetched_at)
             VALUES ('legacy', 'https://example.test/legacy', 'Legacy', '<p>Saved copy</p>', 'Saved copy', '2026-01-01', '2026-01-01', '2026-01-01');").unwrap();
         let saved = library.get("legacy").unwrap().unwrap();
         assert_eq!(saved.content_html, "<p>Saved copy</p>");
-        assert!(saved.document.is_some());
-        library
+        let count: i64 = library
             .db
-            .execute(
-                "UPDATE articles SET document_json = ?1 WHERE id = 'legacy'",
-                [r#"{"version":2,"blocks":[]}"#],
-            )
+            .query_row("SELECT COUNT(*) FROM articles", [], |row| row.get(0))
             .unwrap();
-        assert!(library.get("legacy").unwrap().unwrap().document.is_none());
+        assert_eq!(count, 1);
     }
 
     #[test]
@@ -745,11 +673,11 @@ mod tests {
             library
                 .db
                 .execute_batch(
-                    "INSERT INTO articles (id, url, title, content_html, content_text, status, created_at, updated_at, fetched_at, document_json)
-                     VALUES ('first', 'https://example.test/first', 'First', '<p>Saved</p>', 'Saved', 'finished', '2026-01-01', '2026-01-01', '2026-01-01',
-                             '{\"version\":1,\"blocks\":[{\"id\":\"b1\",\"type\":\"paragraph\",\"text\":\"Saved\",\"inlines\":[{\"type\":\"text\",\"text\":\"Saved\"}]}]}'),
-                            ('second', 'https://example.test/second', 'Second', '<p>Legacy</p>', 'Legacy', 'unread', '2026-01-02', '2026-01-02', '2026-01-02', NULL);
-                     INSERT INTO article_highlights VALUES ('mark','first','b1',0,'b1',5,'Saved','2026-01-01');
+                    "INSERT INTO articles (id, url, title, content_html, content_text, status, created_at, updated_at, fetched_at)
+                     VALUES ('first', 'https://example.test/first', 'First', '<p data-text-block=\"b1\">Saved</p>', 'Saved', 'finished', '2026-01-01', '2026-01-01', '2026-01-01'),
+                            ('second', 'https://example.test/second', 'Second', '<p>Legacy</p>', 'Legacy', 'unread', '2026-01-02', '2026-01-02', '2026-01-02');
+                     INSERT INTO article_highlights (id, article_id, start_offset, end_offset, exact, prefix, suffix, selected_text, created_at)
+                     VALUES ('mark','first',0,5,'Saved','','','Saved','2026-01-01');
                      INSERT INTO authors VALUES ('author','Writer','writer');
                      INSERT INTO article_authors VALUES ('first','author',0), ('second','author',0);",
                 )
@@ -790,7 +718,7 @@ mod tests {
             let article = library.get("first").unwrap().unwrap();
             assert!(article.archived);
             assert_eq!(article.status, "finished");
-            assert_eq!(article.document.unwrap().plain_text(), "Saved");
+            assert_eq!(article.content_html, "<p data-text-block=\"b1\">Saved</p>");
             assert_eq!(library.highlights("first").unwrap().len(), 1);
             library.set_archived("first", false).unwrap();
             library.set_archived("second", false).unwrap();

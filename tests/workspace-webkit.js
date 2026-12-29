@@ -10,37 +10,33 @@ const rows = Array.from({ length: 50 }, (_, i) => ({
 }));
 const paragraph =
   "A paragraph of sample prose for testing the width of the reading column. ".repeat(4);
-const blocks = Array.from({ length: 60 }, (_, i) => ({
-  id: String(i),
-  type: "paragraph",
-  inlines: [{ type: "text", text: paragraph }],
-}));
-blocks.push({ id: "code", type: "code", text: "long_expression".repeat(60) });
-blocks[1].inlines = [
-  { type: "text", text: "😀é", marks: ["bold"] },
-  { type: "break" },
-  { type: "link", text: "repeat", href: "https://example.test" },
-];
-const listItem = { ...blocks[1], type: "list_item", children: [blocks[2]] };
-blocks.splice(1, 2, { id: "multi-paragraph-list", type: "list", children: [listItem] });
-const headingBlocks = [
-  { id: "start", type: "heading", level: 2, text: "Setup" },
-  ...blocks,
-  {
-    id: "nested",
-    type: "quote",
-    children: [
-      {
-        id: "end",
-        type: "heading",
-        level: 3,
-        inlines: [{ type: "text", text: "Setup", marks: ["italic"] }],
-      },
-    ],
-  },
-];
+const article20Html =
+  `<p data-text-block="0">${paragraph}</p>` +
+  `<ul><li data-text-block="1"><strong>😀é</strong><br>` +
+  `<a href="https://example.test">repeat</a>` +
+  `<p data-text-block="2">${paragraph}</p></li></ul>` +
+  Array.from({ length: 57 }, (_, i) => `<p data-text-block="${i + 3}">${paragraph}</p>`).join("") +
+  `<pre data-text-block="code"><code>${"long_expression".repeat(60)}</code></pre>`;
+const article1Html =
+  `<p data-text-block="0"><strong>😀é</strong><br>${paragraph}</p>` +
+  article20Html.slice(article20Html.indexOf("</p>") + 4);
+const article1Exact = "😀é" + paragraph;
+const legacyExact = "Legacy text";
+const article19Html =
+  `<h2 data-text-block="start">Setup</h2>` +
+  Array.from({ length: 60 }, (_, i) => `<p data-text-block="p${i}">${paragraph}</p>`).join("") +
+  `<blockquote><h3 data-text-block="end"><em>Setup</em></h3></blockquote>`;
+const articleHtml = (id) => {
+  if (id === "1") return article1Html;
+  if (id === "6" || id === "20") return article20Html;
+  if (id === "7") return "<p>Legacy text</p>".repeat(100);
+  if (id === "19") return article19Html;
+  if (id === "21" || id === "8") return "<p>Legacy text</p>";
+  return `<p data-text-block="0">${paragraph}</p>`;
+};
 let savedHighlight;
 let savedParagraphHighlight;
+let savedLegacyHighlight;
 let failSave = true;
 let failDelete = true;
 let failArchive = true;
@@ -107,35 +103,50 @@ window.__TAURI_INTERNALS__ = {
         return new Promise((resolve) => {
           resolveSidebarHighlights = resolve;
         });
+      if (args.articleId === "21") return savedLegacyHighlight ? [savedLegacyHighlight] : [];
       return savedHighlight && args.articleId === "20" ? [savedHighlight] : [];
     }
     if (cmd === "create_highlight") {
-      const { articleId, start, end } = args;
+      const { articleId, startOffset, endOffset, exact } = args;
       if (articleId === "1") {
-        const expectedEnd = "😀é".length + 1 + paragraph.length;
-        if (
-          start.blockId !== "0" ||
-          start.offset !== 0 ||
-          end.blockId !== "0" ||
-          end.offset !== expectedEnd
-        )
+        if (startOffset !== 0 || endOffset !== article1Exact.length || exact !== article1Exact)
           throw "Unexpected paragraph anchor " + JSON.stringify(args);
         if (savedParagraphHighlight) throw "Duplicate paragraph request";
         savedParagraphHighlight = {
           id: "paragraph-mark",
-          start,
-          end,
-          selectedText: "😀é" + String.fromCharCode(10) + paragraph,
-          spans: [{ blockId: "0", start: 0, end: expectedEnd }],
+          startOffset,
+          endOffset,
+          exact,
+          prefix: "",
+          suffix: "",
+          selectedText: exact,
+          resolved: true,
         };
         return savedParagraphHighlight;
       }
+      if (articleId === "21") {
+        if (startOffset !== 0 || endOffset !== legacyExact.length || exact !== legacyExact)
+          throw "Unexpected legacy anchor " + JSON.stringify(args);
+        savedLegacyHighlight = {
+          id: "legacy-mark",
+          startOffset,
+          endOffset,
+          exact,
+          prefix: "",
+          suffix: "",
+          selectedText: exact,
+          resolved: true,
+        };
+        return savedLegacyHighlight;
+      }
+      const expectedStart = paragraph.length + "😀é".length;
+      const expectedEnd = expectedStart + "repeat".length + 1;
+      const expectedExact = "repeat" + paragraph.charAt(0);
       if (
         articleId !== "20" ||
-        start.blockId !== "1" ||
-        start.offset !== 5 ||
-        end.blockId !== "2" ||
-        end.offset !== 1
+        startOffset !== expectedStart ||
+        endOffset !== expectedEnd ||
+        exact !== expectedExact
       )
         throw "Unexpected anchor " + JSON.stringify(args);
       if (failSave) {
@@ -144,13 +155,13 @@ window.__TAURI_INTERNALS__ = {
       }
       savedHighlight = {
         id: "mark",
-        start,
-        end,
-        selectedText: "repeat\\n\\nA",
-        spans: [
-          { blockId: "1", start: 5, end: 11 },
-          { blockId: "2", start: 0, end: 1 },
-        ],
+        startOffset,
+        endOffset,
+        exact,
+        prefix: "",
+        suffix: "",
+        selectedText: exact,
+        resolved: true,
       };
       return savedHighlight;
     }
@@ -177,27 +188,7 @@ window.__TAURI_INTERNALS__ = {
         publishedAt: row.id === "21" ? "2026-01-01T12:00:00Z" : null,
         readingTimeSeconds: 300,
         progress: savedProgress.get(row.id) ?? null,
-        document: ["7", "8", "21"].includes(row.id)
-          ? null
-          : {
-              blocks:
-                row.id === "19"
-                  ? headingBlocks
-                  : row.id === "1"
-                    ? [
-                        {
-                          ...blocks[0],
-                          inlines: [
-                            { type: "text", text: "😀é", marks: ["bold"] },
-                            { type: "break" },
-                            ...blocks[0].inlines,
-                          ],
-                        },
-                        ...blocks.slice(1),
-                      ]
-                    : blocks,
-            },
-        contentHtml: "<p>Legacy text</p>".repeat(row.id === "7" ? 100 : 1),
+        contentHtml: articleHtml(row.id),
       };
     }
   },
@@ -333,7 +324,7 @@ window.__TAURI_INTERNALS__ = {
   }
   link(20).click();
   await wait(() => find("article pre"));
-  check(!find("[data-html-reader-note]"), "Structured articles omit the HTML warning");
+  check(!find("[data-html-reader-note]"), "Reader omits the old HTML fallback notice");
   const articleHeader = find(".reader-page header");
   check(
     articleHeader.textContent.includes("example.test") &&
@@ -678,20 +669,17 @@ window.__TAURI_INTERNALS__ = {
     link(21).click();
     await wait(() => find("article")?.textContent.includes("Legacy text"));
     check(
-      !find(".reader-scroll").scrollTop && !sidebarToggle("highlights"),
-      "Legacy article opens at its beginning",
+      !find(".reader-scroll").scrollTop && sidebarToggle("highlights"),
+      "Legacy article opens at its beginning with highlights available",
     );
-    check(
-      find("[data-html-reader-note]")?.textContent.includes("highlighting is unavailable"),
-      "HTML fallback explains missing highlights",
-    );
+    check(!find("[data-html-reader-note]"), "Reader no longer shows an HTML fallback notice");
     const fallbackText = find(".reader-content p");
     getSelection().selectAllChildren(fallbackText);
-    check(
-      getSelection().toString().includes("Legacy text") && !button("Highlight"),
-      "HTML fallback supports selection",
-    );
-    getSelection().removeAllRanges();
+    await wait(() => button("Highlight") && !button("Highlight").disabled);
+    check(getSelection().toString().includes("Legacy text"), "Legacy HTML supports selection");
+    button("Highlight").click();
+    await wait(() => fallbackText.querySelector('mark[data-highlight-id="legacy-mark"]'));
+    check(getSelection().isCollapsed, "Legacy HTML highlights save at text offsets");
     check(
       find(".reader-page header").textContent.includes("A source subtitle.") &&
         find(".reader-page header").textContent.includes("Journal") &&
@@ -738,8 +726,8 @@ window.__TAURI_INTERNALS__ = {
   link(21).click();
   await wait(() => readerActions());
   check(
-    !sidebarToggle("highlights") && visible(readerActions()),
-    "Legacy reader has article actions",
+    sidebarToggle("highlights") && visible(readerActions()),
+    "Every reader has highlights and article actions",
   );
   await openMenu(readerActions());
   check(back().title === "Back to Library", "Back tooltip names the destination");
@@ -873,7 +861,7 @@ window.__TAURI_INTERNALS__ = {
   );
   const currentParagraph = () => find(".reader-content p[data-reader-current]");
   const initialParagraph = currentParagraph();
-  check(initialParagraph, "Opening a structured article marks a paragraph");
+  check(initialParagraph, "Opening an article marks a paragraph");
   press("j");
   check(
     currentParagraph() !== initialParagraph && document.activeElement === openedViewport,
@@ -1063,8 +1051,15 @@ window.__TAURI_INTERNALS__ = {
     back().click();
     await wait(() => !back() && savedProgress.has(id));
     if (id === "6")
-      check(savedProgress.get(id).blockId !== null, "Structured progress has a block anchor");
-    else check(savedProgress.get(id).blockId === null, "Legacy progress uses the scroll fraction");
+      check(
+        savedProgress.get(id).blockId !== null,
+        "Progress with text blocks keeps a block anchor",
+      );
+    else
+      check(
+        savedProgress.get(id).blockId === null,
+        "Progress without text blocks uses the scroll fraction",
+      );
     link(id).click();
     await wait(() => Math.abs(find(".reader-scroll")?.scrollTop - (position + 1)) < 3);
     find(".reader-scroll").scrollTop = find(".reader-scroll").scrollHeight;
@@ -1074,7 +1069,7 @@ window.__TAURI_INTERNALS__ = {
   }
   link("8").click();
   await wait(() => progress() === 100);
-  check(press("[") && !sidebarToggle("contents"), "Legacy HTML has no Contents action");
+  check(press("[") && !sidebarToggle("contents"), "Headingless article has no Contents action");
   back().click();
   await wait(() => !back());
   link(20).click();
@@ -1190,7 +1185,7 @@ window.__TAURI_INTERNALS__ = {
   await wait(
     () =>
       document.activeElement.matches("h3") &&
-      document.activeElement.querySelector('[data-text-block="end"]'),
+      document.activeElement.matches('[data-text-block="end"]'),
   );
   check(Boolean(find(".contents-panel")) === wide, "Jump dismisses Contents only in overlay mode");
   if (!wide) {
@@ -1204,20 +1199,44 @@ window.__TAURI_INTERNALS__ = {
     "An unloaded sidebar focuses the sidebar",
   );
   await wait(() => resolveSidebarHighlights);
+  const lastSetupStart = 5 + paragraph.length * 60;
   resolveSidebarHighlights([
     {
       id: "first-quote",
+      startOffset: 0,
+      endOffset: 5,
+      exact: "Setup",
+      prefix: "",
+      suffix: "",
       selectedText: "First highlight",
-      spans: [{ blockId: "start", start: 0, end: 2 }],
+      resolved: true,
     },
-    { id: "broken-quote", selectedText: "Unavailable highlight", spans: [] },
+    {
+      id: "broken-quote",
+      startOffset: 999,
+      endOffset: 1000,
+      exact: "Missing passage",
+      prefix: "",
+      suffix: "",
+      selectedText: "Unavailable highlight",
+      resolved: false,
+    },
     {
       id: "last-quote",
+      startOffset: lastSetupStart,
+      endOffset: lastSetupStart + 5,
+      exact: "Setup",
+      prefix: "",
+      suffix: "",
       selectedText: "Last highlight",
-      spans: [{ blockId: "end", start: 0, end: 2 }],
+      resolved: true,
     },
   ]);
   await wait(() => document.activeElement === button("First highlight"));
+  check(
+    find(".highlight-panel").textContent.includes("Passage unavailable"),
+    "Unresolved highlights remain listed as unavailable",
+  );
   press("ArrowDown");
   check(
     document.activeElement === button("Last highlight"),
