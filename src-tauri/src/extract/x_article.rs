@@ -1,5 +1,9 @@
-use super::{attr, escape, select};
-use scraper::Html;
+use super::{
+    attr, escape,
+    metadata::{normalize, usable},
+    select,
+};
+use scraper::{ElementRef, Html};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -32,6 +36,21 @@ pub(super) fn body(page: &Html, id: &str) -> Option<String> {
         }
     }
     None
+}
+
+pub(super) fn rendered_body<'a>(page: &'a Html) -> Option<ElementRef<'a>> {
+    page.select(&select(".x-article-body"))
+        .max_by_key(|element| element.text().collect::<String>().len())
+        .or_else(|| {
+            page.select(&select("[data-article-part='body']"))
+                .max_by_key(|element| element.text().collect::<String>().len())
+        })
+}
+
+pub(super) fn rendered_title(page: &Html) -> Option<String> {
+    let element = page.select(&select("[data-article-part='title']")).next()?;
+    let title = normalize(&element.text().collect::<String>());
+    usable(&title).then_some(title)
 }
 
 #[derive(Deserialize)]

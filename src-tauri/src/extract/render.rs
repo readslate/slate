@@ -3,17 +3,83 @@ use serde::Deserialize;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 use tauri::{
-    webview::{NewWindowResponse, PageLoadEvent, PermissionResponse},
+    webview::{NewWindowResponse, PermissionResponse},
     AppHandle, WebviewUrl, WebviewWindowBuilder,
 };
 use url::Url;
 
 const RENDER_TIMEOUT: Duration = Duration::from_secs(15);
+const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_RENDERED_HTML: usize = 16 << 20;
-const SNAPSHOT_SCRIPT: &str = r#"(() => ({
-  url: location.href,
-  html: document.documentElement ? document.documentElement.outerHTML : ""
-}))()"#;
+const READY_TITLE: &str = "__slate_render_ready__";
+const READY_SCRIPT: &str = r#"(() => {
+  if (window.top !== window) return;
+  const readyTitle = "__slate_render_ready__";
+  const host = location.hostname.toLowerCase();
+  const xHost = host === "x.com" || host === "www.x.com" || host === "twitter.com" || host === "www.twitter.com";
+  const parts = location.pathname.split("/").filter(Boolean);
+  const xArticle = xHost && parts.length === 3 && parts[1] === "article" && /^\d+$/.test(parts[2]);
+  const hasLargeImage = (root) => Array.from((root || document).querySelectorAll("img")).some(
+    (img) => img.naturalWidth > 2 && img.naturalHeight > 2
+  );
+  const xBodyReady = () => {
+    const body = document.querySelector(".x-article-body");
+    if (body) return (body.textContent || "").trim().length > 0 || hasLargeImage(body);
+    const part = document.querySelector('[data-article-part="body"]');
+    return !!(part && part.querySelector("p, h1, h2, h3, h4, h5, h6, li, blockquote, pre, img"));
+  };
+  const bodyText = () => document.body ? (document.body.innerText || "").trim() : "";
+  const useful = () => {
+    if (xArticle) return xBodyReady();
+    const text = bodyText();
+    if (xHost) return xBodyReady() || text.length >= 200;
+    if (text.length >= 200) return true;
+    return Array.from(document.images || []).some(
+      (img) => img.naturalWidth >= 100 && img.naturalHeight >= 100
+    );
+  };
+  const settledAtLoad = () => {
+    if (xHost) return false;
+    const text = bodyText();
+    return text.length > 0 && !/^(loading|please wait|just a moment|enable javascript)[.!… ]*$/i.test(text);
+  };
+  let signaled = false;
+  let observer = null;
+  const signal = () => {
+    if (signaled) return;
+    signaled = true;
+    if (observer) observer.disconnect();
+    window.__slate_render_original_title__ = document.title;
+    document.title = readyTitle;
+  };
+  const check = (atLoad) => {
+    if (signaled || document.readyState !== "complete") return;
+    if (useful() || (atLoad && settledAtLoad())) signal();
+  };
+  const start = () => {
+    check(true);
+    if (signaled) return;
+    observer = new MutationObserver(() => check(false));
+    observer.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+    });
+  };
+  if (document.readyState === "complete") start();
+  else window.addEventListener("load", start, { once: true });
+})()"#;
+const SNAPSHOT_SCRIPT: &str = r#"(() => {
+  if (Object.prototype.hasOwnProperty.call(window, "__slate_render_original_title__")) {
+    document.title = window.__slate_render_original_title__;
+    delete window.__slate_render_original_title__;
+  }
+  return {
+    url: location.href,
+    html: document.documentElement ? document.documentElement.outerHTML : ""
+  };
+})()"#;
 
 #[derive(Deserialize)]
 struct Snapshot {
@@ -25,6 +91,8 @@ pub(crate) async fn page(app: &AppHandle, url: Url) -> Option<RenderedPage> {
     let (tx, rx) = mpsc::channel();
     let sender = Arc::new(Mutex::new(Some(tx)));
     let requested = url.clone();
+    let title_sender = sender.clone();
+    let title_requested = requested.clone();
     let label = format!("render-{}", uuid::Uuid::new_v4().simple());
     let window = WebviewWindowBuilder::new(app, label, WebviewUrl::External(url))
         .visible(false)
@@ -34,18 +102,19 @@ pub(crate) async fn page(app: &AppHandle, url: Url) -> Option<RenderedPage> {
         .decorations(false)
         .incognito(true)
         .inner_size(1280.0, 900.0)
+        .initialization_script(READY_SCRIPT)
         .on_navigation(|url| safe_url(url, false))
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_download(|_, _| false)
         .on_permission_request(|_, _| PermissionResponse::Deny)
-        .on_page_load(move |window, payload| {
-            if payload.event() != PageLoadEvent::Finished {
+        .on_document_title_changed(move |window, title| {
+            if title != READY_TITLE {
                 return;
             }
-            let Some(tx) = sender.lock().ok().and_then(|mut slot| slot.take()) else {
+            let Some(tx) = title_sender.lock().ok().and_then(|mut slot| slot.take()) else {
                 return;
             };
-            let requested = requested.clone();
+            let requested = title_requested.clone();
             let _ = window.eval_with_callback(SNAPSHOT_SCRIPT, move |result| {
                 let _ = tx.send(parse_snapshot(&result, &requested));
             });
@@ -58,8 +127,29 @@ pub(crate) async fn page(app: &AppHandle, url: Url) -> Option<RenderedPage> {
     .await
     .ok()
     .flatten();
+    let rendered = match rendered {
+        Some(rendered) => Some(rendered),
+        None => snapshot_without_signal(&window, &requested).await,
+    };
     let _ = window.destroy();
     rendered
+}
+
+async fn snapshot_without_signal(
+    window: &tauri::WebviewWindow,
+    requested: &Url,
+) -> Option<RenderedPage> {
+    let (tx, rx) = mpsc::channel();
+    let requested = requested.clone();
+    window
+        .eval_with_callback(SNAPSHOT_SCRIPT, move |result| {
+            let _ = tx.send(parse_snapshot(&result, &requested));
+        })
+        .ok()?;
+    tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(SNAPSHOT_TIMEOUT).ok().flatten())
+        .await
+        .ok()
+        .flatten()
 }
 
 fn parse_snapshot(value: &str, requested: &Url) -> Option<RenderedPage> {

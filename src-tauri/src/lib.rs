@@ -133,12 +133,17 @@ async fn save_article(
             .await
             .map_err(|error| format!("Extract article: {error}"))??;
     #[cfg(desktop)]
-    let extracted = if extracted.needs_rendered_fallback() {
-        let rendered = extract::render::page(&app, final_url).await;
-        extract::rendered_fallback(extracted, rendered.as_ref())
+    let rendered = if extracted.needs_rendered_fallback() {
+        extract::render::page(&app, final_url).await
     } else {
-        extracted
+        None
     };
+    #[cfg(not(desktop))]
+    let rendered: Option<extract::RenderedPage> = {
+        let _ = (&app, final_url);
+        None
+    };
+    let extracted = extract::rendered_fallback(extracted, rendered.as_ref())?;
     state.with_library(|library| library.save(url, extracted))
 }
 

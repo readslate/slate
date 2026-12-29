@@ -16,17 +16,26 @@ use sanitize::{Mode, Sanitized};
 const MAX_BODY: usize = 10 << 20;
 pub(super) const MAX_DOM_DEPTH: usize = 256;
 
+const X_ARTICLE_UNAVAILABLE: &str = "X did not provide readable content for this article";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RenderedFallback {
+    None,
+    Optional,
+    Required,
+}
+
 pub struct Extracted {
     pub metadata: Metadata,
     pub html: String,
     pub text: String,
     pub extraction_method: String,
-    needs_rendered_fallback: bool,
+    rendered_fallback: RenderedFallback,
 }
 
 impl Extracted {
     pub(crate) fn needs_rendered_fallback(&self) -> bool {
-        self.needs_rendered_fallback
+        self.rendered_fallback != RenderedFallback::None
     }
 }
 
@@ -174,21 +183,21 @@ pub fn article(source: &str, base: &Url) -> Result<Extracted, String> {
     let scope = dominant_scope(&page);
     let host = base.host_str().unwrap_or_default();
 
-    if let [_, "article", id] = base.path().trim_matches('/').split('/').collect::<Vec<_>>()[..] {
-        if matches!(
-            host,
-            "x.com" | "www.x.com" | "twitter.com" | "www.twitter.com"
-        ) && !id.is_empty()
-            && id.bytes().all(|byte| byte.is_ascii_digit())
-        {
-            let html = x_article::body(&page, id)
-                .ok_or("X did not provide readable content for this article")?;
+    if let Some((kind, id)) = x_route(base) {
+        if let Some(html) = x_article::body(&page, id) {
             let content = sanitize::html(&html, base, Mode::Content)
                 .filter(Sanitized::visible)
-                .ok_or("X did not provide readable content for this article")?;
+                .ok_or(X_ARTICLE_UNAVAILABLE)?;
             let metadata = Metadata::read(&page, scope, base, &structured);
             return Ok(extracted(metadata, content, "x"));
         }
+        let metadata = Metadata::read(&page, scope, base, &structured);
+        let rendered_fallback = if kind == "article" {
+            RenderedFallback::Required
+        } else {
+            RenderedFallback::Optional
+        };
+        return Ok(fallback(metadata, rendered_fallback));
     }
 
     let substack = host == "substack.com"
@@ -220,24 +229,51 @@ pub fn article(source: &str, base: &Url) -> Result<Extracted, String> {
     Ok(empty(metadata))
 }
 
-pub(crate) fn rendered_fallback(initial: Extracted, rendered: Option<&RenderedPage>) -> Extracted {
-    if !initial.needs_rendered_fallback() {
-        return initial;
+pub(crate) fn rendered_fallback(
+    initial: Extracted,
+    rendered: Option<&RenderedPage>,
+) -> Result<Extracted, String> {
+    match initial.rendered_fallback {
+        RenderedFallback::None => Ok(initial),
+        RenderedFallback::Optional => Ok(rendered
+            .and_then(|page| from_rendered(&page.html, &page.url))
+            .unwrap_or(initial)),
+        RenderedFallback::Required => {
+            let page = rendered.ok_or(X_ARTICLE_UNAVAILABLE)?;
+            let document = Html::parse_document(&page.html);
+            from_x_rendered(&document, &page.url).ok_or_else(|| X_ARTICLE_UNAVAILABLE.into())
+        }
     }
-    rendered
-        .and_then(|page| from_rendered(&page.html, &page.url))
-        .unwrap_or(initial)
 }
 
 fn from_rendered(source: &str, base: &Url) -> Option<Extracted> {
     let page = Html::parse_document(source);
+    if is_x_url(base) {
+        if let Some(extracted) = from_x_rendered(&page, base) {
+            return Some(extracted);
+        }
+    }
     let structured = Metadata::structured(&page);
     let metadata = Metadata::read(&page, dominant_scope(&page), base, &structured);
     if let Some(content) = readability(source, base) {
         return Some(extracted(metadata, content, "rendered"));
     }
     let content = body_content(&page, base)?;
+    if is_x_url(base) && !content.useful() {
+        return None;
+    }
     Some(extracted(metadata, content, "rendered"))
+}
+
+fn from_x_rendered(page: &Html, base: &Url) -> Option<Extracted> {
+    let body = x_article::rendered_body(page)?;
+    let content = sanitize::element(body, base, Mode::Content).filter(Sanitized::visible)?;
+    let structured = Metadata::structured(page);
+    let mut metadata = Metadata::read(page, dominant_scope(page), base, &structured);
+    if let Some(title) = x_article::rendered_title(page) {
+        metadata.title = title;
+    }
+    Some(extracted(metadata, content, "x"))
 }
 
 fn body_content(page: &Html, base: &Url) -> Option<Sanitized> {
@@ -258,24 +294,56 @@ fn readability(source: &str, base: &Url) -> Option<Sanitized> {
 }
 
 fn extracted(metadata: Metadata, content: Sanitized, method: &str) -> Extracted {
-    let needs_rendered_fallback = method == "body" && !content.useful();
+    let rendered_fallback = if method == "body" && !content.useful() {
+        RenderedFallback::Optional
+    } else {
+        RenderedFallback::None
+    };
     Extracted {
         metadata,
         html: content.html,
         text: content.text,
         extraction_method: method.into(),
-        needs_rendered_fallback,
+        rendered_fallback,
     }
 }
 
-fn empty(metadata: Metadata) -> Extracted {
+fn fallback(metadata: Metadata, rendered_fallback: RenderedFallback) -> Extracted {
     Extracted {
         metadata,
         html: String::new(),
         text: String::new(),
         extraction_method: "empty".into(),
-        needs_rendered_fallback: true,
+        rendered_fallback,
     }
+}
+
+fn empty(metadata: Metadata) -> Extracted {
+    fallback(metadata, RenderedFallback::Optional)
+}
+
+fn is_x_host(host: &str) -> bool {
+    matches!(
+        host,
+        "x.com" | "www.x.com" | "twitter.com" | "www.twitter.com"
+    )
+}
+
+fn is_x_url(base: &Url) -> bool {
+    base.host_str().is_some_and(is_x_host)
+}
+
+fn x_route(base: &Url) -> Option<(&str, &str)> {
+    if !is_x_url(base) {
+        return None;
+    }
+    let [_, kind, id] = base.path().trim_matches('/').split('/').collect::<Vec<_>>()[..] else {
+        return None;
+    };
+    (matches!(kind, "article" | "status")
+        && !id.is_empty()
+        && id.bytes().all(|byte| byte.is_ascii_digit()))
+    .then_some((kind, id))
 }
 
 fn dominant_scope(page: &Html) -> ElementRef<'_> {
@@ -386,14 +454,90 @@ mod tests {
             "<ol><li data-text-block=\"b3\">First</li><li data-text-block=\"b4\">Second</li></ol>"
         ));
         let other = Url::parse("https://x.com/writer/article/456").unwrap();
+        let fallback = article(&html, &other).unwrap();
+        assert!(fallback.needs_rendered_fallback());
         assert_eq!(
-            article(&html, &other).err().as_deref(),
-            Some("X did not provide readable content for this article")
+            rendered_fallback(fallback, None).err().as_deref(),
+            Some(X_ARTICLE_UNAVAILABLE)
         );
+        let shell = article("<main>Sign in</main>", &url).unwrap();
+        assert!(shell.needs_rendered_fallback());
         assert_eq!(
-            article("<main>Sign in</main>", &url).err().as_deref(),
-            Some("X did not provide readable content for this article")
+            rendered_fallback(shell, None).err().as_deref(),
+            Some(X_ARTICLE_UNAVAILABLE)
         );
+    }
+
+    #[test]
+    fn x_rendered_article_extracts_article_body_and_rejects_login_walls() {
+        let url = Url::parse("https://x.com/writer/article/123").unwrap();
+        let status = Url::parse("https://x.com/writer/status/123").unwrap();
+        let static_shell = "<html><body><main>Post Log in Sign up</main></body></html>";
+        let rendered = r#"<html><head>
+            <meta property="og:title" content="Fallback title">
+            <meta property="og:description" content="A description from X.">
+            <meta name="author" content="Ada">
+            <meta property="article:published_time" content="2026-12-13T14:16:20Z">
+            </head><body><div class="relative flex flex-col">
+            <h1 data-article-part="title">How to Hire <em>Engineers</em> in 2027</h1>
+            <div data-article-part="byline"><span>11 min read</span></div>
+            <div data-article-part="body"><style>.x{}</style><div class="x-article-body">
+            <p>First paragraph with <strong>bold</strong> and <a href="/link">a link</a>.</p>
+            <script>alert(1)</script><h2>Heading</h2><ul><li>One</li><li>Two</li></ul>
+            <img src="https://pbs.twimg.com/media/example.jpg"></div></div>
+            </div></body></html>"#;
+        for (page_url, initial) in [
+            (&url, article(static_shell, &url).unwrap()),
+            (&status, article(static_shell, &status).unwrap()),
+        ] {
+            assert!(initial.needs_rendered_fallback());
+            let result = rendered_fallback(
+                initial,
+                Some(&RenderedPage {
+                    html: rendered.into(),
+                    url: page_url.clone(),
+                }),
+            )
+            .unwrap();
+            assert_eq!(result.extraction_method, "x");
+            assert_eq!(result.metadata.title, "How to Hire Engineers in 2027");
+            assert_eq!(result.metadata.authors, ["Ada"]);
+            assert_eq!(
+                result.metadata.published_at.as_deref(),
+                Some("2026-12-13T14:16:20Z")
+            );
+            assert!(result.text.contains("First paragraph"));
+            assert!(result.text.contains("Heading"));
+            assert!(result.html.contains("<strong>bold</strong>"));
+            assert!(result.html.contains("https://x.com/link"));
+            assert!(result
+                .html
+                .contains("https://pbs.twimg.com/media/example.jpg"));
+            assert!(!result.html.contains("<script"));
+            assert!(!result.html.contains("<style"));
+        }
+
+        let login_wall = RenderedPage {
+            html: static_shell.into(),
+            url: url.clone(),
+        };
+        let initial = article(static_shell, &url).unwrap();
+        assert_eq!(
+            rendered_fallback(initial, Some(&login_wall))
+                .err()
+                .as_deref(),
+            Some(X_ARTICLE_UNAVAILABLE)
+        );
+
+        let status_login_wall = RenderedPage {
+            html: static_shell.into(),
+            url: status.clone(),
+        };
+        let initial = article(static_shell, &status).unwrap();
+        let result = rendered_fallback(initial, Some(&status_login_wall)).unwrap();
+        assert_eq!(result.extraction_method, "empty");
+        assert!(result.html.is_empty());
+        assert!(!result.text.contains("Log in"));
     }
 
     #[test]
@@ -463,7 +607,7 @@ mod tests {
             html: rendered,
             url: Url::parse("https://example.test/app/final").unwrap(),
         };
-        let result = rendered_fallback(article(raw, &base).unwrap(), Some(&page));
+        let result = rendered_fallback(article(raw, &base).unwrap(), Some(&page)).unwrap();
         assert_eq!(result.extraction_method, "rendered");
         assert!(result.text.contains("rendered article"));
         assert_eq!(result.metadata.title, "Rendered title");
@@ -472,7 +616,7 @@ mod tests {
             html: "<html><head><title>Short rendered</title></head><body><p>Short rendered passage.</p></body></html>".into(),
             url: base.clone(),
         };
-        let result = rendered_fallback(article(raw, &base).unwrap(), Some(&short));
+        let result = rendered_fallback(article(raw, &base).unwrap(), Some(&short)).unwrap();
         assert_eq!(result.extraction_method, "rendered");
         assert!(result.text.contains("Short rendered passage."));
         assert_eq!(result.metadata.title, "Short rendered");
@@ -482,7 +626,7 @@ mod tests {
     fn rendered_fallback_keeps_raw_body_or_empty_when_rendering_yields_nothing() {
         let base = Url::parse("https://example.test/app").unwrap();
         let raw = "<html><head><title>Raw shell</title></head><body><p>Raw fallback text.</p></body></html>";
-        let result = rendered_fallback(article(raw, &base).unwrap(), None);
+        let result = rendered_fallback(article(raw, &base).unwrap(), None).unwrap();
         assert_eq!(result.extraction_method, "body");
         assert!(result.text.contains("Raw fallback text."));
 
@@ -490,14 +634,14 @@ mod tests {
             html: "<html><body> </body></html>".into(),
             url: base.clone(),
         };
-        let result = rendered_fallback(article(raw, &base).unwrap(), Some(&empty_page));
+        let result = rendered_fallback(article(raw, &base).unwrap(), Some(&empty_page)).unwrap();
         assert_eq!(result.extraction_method, "body");
         assert!(result.text.contains("Raw fallback text."));
         assert_eq!(result.metadata.title, "Raw shell");
 
         let empty = article("<html><body> </body></html>", &base).unwrap();
         assert_eq!(empty.extraction_method, "empty");
-        let result = rendered_fallback(empty, Some(&empty_page));
+        let result = rendered_fallback(empty, Some(&empty_page)).unwrap();
         assert_eq!(result.extraction_method, "empty");
         assert_eq!(result.html, "");
     }
@@ -515,7 +659,7 @@ mod tests {
             html: "<html><body><p>Replacement rendered text.</p></body></html>".into(),
             url: base.clone(),
         };
-        let result = rendered_fallback(initial, Some(&page));
+        let result = rendered_fallback(initial, Some(&page)).unwrap();
         assert_eq!(result.extraction_method, "readability");
         assert!(result.text.contains("Static article content"));
         assert!(!result.text.contains("Replacement rendered text"));
@@ -526,7 +670,7 @@ mod tests {
         let initial = article(&raw, &base).unwrap();
         assert_eq!(initial.extraction_method, "body");
         assert!(!initial.needs_rendered_fallback());
-        let result = rendered_fallback(initial, Some(&page));
+        let result = rendered_fallback(initial, Some(&page)).unwrap();
         assert_eq!(result.extraction_method, "body");
         assert!(result.text.contains("static body fallback"));
         assert!(!result.text.contains("Replacement rendered text"));
