@@ -96,6 +96,7 @@ window.isTauri = true;
 window.__TAURI_INTERNALS__ = {
   metadata: { currentWindow: { label: "main" } },
   invoke: async (cmd, args) => {
+    if (cmd === "plugin:app|version") return "1.2.3";
     if (cmd === "plugin:window|is_fullscreen") return fullscreen;
     if (cmd === "plugin:window|set_fullscreen") {
       fullscreen = args.value;
@@ -291,6 +292,7 @@ window.__TAURI_INTERNALS__ = {
       new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options }),
     );
   const addShortcut = (options = {}) => press("k", { ctrlKey: true, ...options });
+  const settingsShortcut = (options = {}) => press(",", { ctrlKey: true, ...options });
   const themeShortcut = (options = {}) => press("D", { altKey: true, shiftKey: true, ...options });
   const darkTheme = () => document.documentElement.classList.contains("dark");
   const urlField = () => find('[role="dialog"][aria-label="Add article"] input[type=url]');
@@ -342,6 +344,77 @@ window.__TAURI_INTERNALS__ = {
   );
   themeButton.click();
   await wait(() => darkTheme() === initialTheme);
+  const settingsButton = rail.querySelector('button[aria-label="Settings"]');
+  const settingsDialog = () =>
+    [...document.querySelectorAll("dialog[open]")].find((dialog) =>
+      dialog.classList.contains("settings-dialog"),
+    );
+  const settingsSection = (name) =>
+    [...settingsDialog().querySelectorAll(".settings-nav button")].find(
+      (item) => item.textContent.trim() === name,
+    );
+  const themeOption = (value) =>
+    settingsDialog().querySelector(`input[type="radio"][value="${value}"]`);
+  check(
+    settingsButton?.title.includes("Ctrl+,") && settingsButton.getAttribute("aria-keyshortcuts"),
+    "Settings advertises Ctrl+,",
+  );
+  settingsButton.focus();
+  settingsButton.click();
+  await wait(() => settingsDialog());
+  const dialog = settingsDialog();
+  check(
+    dialog.querySelector('[aria-current="page"]')?.textContent.trim() === "Appearance" &&
+      document.activeElement === dialog.querySelector('[aria-current="page"]'),
+    "Settings opens on Appearance with its section focused",
+  );
+  check(
+    dialog.getBoundingClientRect().left >= 0 && dialog.getBoundingClientRect().right <= innerWidth,
+    "Settings fits inside the window",
+  );
+  addShortcut();
+  await frame();
+  check(!urlField(), "Background shortcuts do not open dialogs over Settings");
+  themeOption("light").click();
+  await wait(() => !darkTheme() && localStorage.getItem("theme") === "light");
+  check(themeButton.textContent.includes("Dark mode"), "Theme controls stay synchronized");
+  themeOption("dark").click();
+  await wait(() => darkTheme() && localStorage.getItem("theme") === "dark");
+  themeOption("system").click();
+  await wait(
+    () =>
+      localStorage.getItem("theme") === "system" &&
+      darkTheme() === matchMedia("(prefers-color-scheme: dark)").matches,
+  );
+  themeOption(initialTheme ? "dark" : "light").click();
+  await wait(
+    () =>
+      darkTheme() === initialTheme &&
+      localStorage.getItem("theme") === (initialTheme ? "dark" : "light"),
+  );
+  settingsSection("About").click();
+  await wait(() => dialog.textContent.includes("Version 1.2.3"));
+  const aboutLinks = [...dialog.querySelectorAll(".settings-links a")].map((link) => link.href);
+  check(
+    aboutLinks.includes("https://github.com/readslate/slate") &&
+      aboutLinks.includes("https://github.com/readslate/slate/issues") &&
+      aboutLinks.some((href) => href.endsWith("/LICENSE")),
+    "About links to source, issues, and license",
+  );
+  window.webkit.messageHandlers.key.postMessage("Escape");
+  await wait(() => !settingsDialog());
+  check(document.activeElement === settingsButton, "Escape closes Settings and restores focus");
+  check(!settingsShortcut(), "Ctrl+, opens Settings");
+  await wait(() => settingsDialog()?.textContent.includes("Version 1.2.3"));
+  check(
+    settingsDialog().querySelector('[aria-current="page"]')?.textContent.trim() === "About",
+    "Settings remembers the last section",
+  );
+  settingsDialog()
+    .querySelectorAll("button")
+    .forEach((item) => item.textContent.trim() === "Close" && item.click());
+  await wait(() => !settingsDialog());
+  check(document.activeElement === settingsButton, "Closing Settings restores focus");
   check(libraryLink.getAttribute("aria-current") === "location", "Library is current on home");
   check(
     visible(rail) && visible(pane) && !find(".reader-pane"),
@@ -362,6 +435,7 @@ window.__TAURI_INTERNALS__ = {
     getComputedStyle(find(".collection-header h1")).fontFamily.includes("Inter"),
     "Collection chrome uses Inter",
   );
+  find(".collection-header h1").focus();
   listState = "loaded";
   button("Retry").click();
   await wait(() => document.activeElement === link(0));

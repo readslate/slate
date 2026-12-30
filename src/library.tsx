@@ -7,6 +7,7 @@ import { AddArticleDialog } from "@/components/add-article-dialog";
 import { ArticleDetailsDialog } from "@/components/article-details-dialog";
 import { Icon } from "@/components/icons";
 import { Sidebar } from "@/components/sidebar";
+import { SettingsDialog, type SettingsSection } from "@/components/settings-dialog";
 import { appApi, errorMessage, type ArticleDTO, type ArticleListItem } from "@/lib/api";
 import { useTheme } from "@/lib/theme";
 import { useArticleSearch } from "@/lib/use-article-search";
@@ -66,6 +67,8 @@ export default function Workspace() {
   const library = useRef<HTMLElement>(null);
   const reader = useRef<HTMLElement>(null);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
+  const lastSettingsSection = useRef<SettingsSection>("appearance");
   const [shortcutError, setShortcutError] = useState("");
   const navigate = useNavigate();
   const { toggleTheme } = useTheme();
@@ -89,6 +92,17 @@ export default function Workspace() {
     focusSearch.current = false;
     setSearchOpen(false);
     search.setQuery("");
+  }
+
+  function openSettings(section = lastSettingsSection.current) {
+    returnFocus.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setSettingsSection(section);
+  }
+
+  function changeSettingsSection(section: SettingsSection) {
+    lastSettingsSection.current = section;
+    setSettingsSection(section);
   }
 
   useLayoutEffect(() => {
@@ -124,10 +138,18 @@ export default function Workspace() {
   }, [searchOpen, articleId]);
 
   useLayoutEffect(() => {
-    if (addOpen || deleteTarget || detailsTarget || helpOpen || !returnFocus.current) return;
+    if (
+      addOpen ||
+      deleteTarget ||
+      detailsTarget ||
+      helpOpen ||
+      settingsSection ||
+      !returnFocus.current
+    )
+      return;
     returnFocus.current.focus({ preventScroll: true });
     returnFocus.current = null;
-  }, [addOpen, deleteTarget, detailsTarget, helpOpen]);
+  }, [addOpen, deleteTarget, detailsTarget, helpOpen, settingsSection]);
 
   useLayoutEffect(() => {
     const active = document.activeElement;
@@ -140,6 +162,7 @@ export default function Workspace() {
       deleteTarget ||
       detailsTarget ||
       helpOpen ||
+      settingsSection ||
       (active !== document.body && active !== library.current?.querySelector("h1"))
     )
       return;
@@ -148,7 +171,16 @@ export default function Workspace() {
     initialListFocus.current = true;
     first.focus({ preventScroll: true });
     first.scrollIntoView({ block: "nearest" });
-  }, [articles, articleId, searchOpen, addOpen, deleteTarget, detailsTarget, helpOpen]);
+  }, [
+    articles,
+    articleId,
+    searchOpen,
+    addOpen,
+    deleteTarget,
+    detailsTarget,
+    helpOpen,
+    settingsSection,
+  ]);
 
   useLayoutEffect(() => {
     if (!focusAfterAction) return;
@@ -242,6 +274,7 @@ export default function Workspace() {
         deleteTarget ||
         detailsTarget ||
         helpOpen ||
+        settingsSection ||
         document.querySelector(":popover-open")
       )
         return;
@@ -263,6 +296,11 @@ export default function Workspace() {
         return;
       }
       if (addOpen) return;
+      if (key === "," && event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
+        event.preventDefault();
+        if (!event.repeat) openSettings();
+        return;
+      }
       if (
         key.toLowerCase() === "d" &&
         event.altKey &&
@@ -447,6 +485,7 @@ export default function Workspace() {
         searching={searchOpen}
         onSearch={openSearch}
         onCollection={closeSearch}
+        onSettingsClick={() => openSettings()}
         hidden={Boolean(articleId)}
       />
       <main
@@ -570,6 +609,13 @@ export default function Workspace() {
         </p>
       )}
       {helpOpen && <KeyboardHelp onClose={() => setHelpOpen(false)} />}
+      {settingsSection && (
+        <SettingsDialog
+          section={settingsSection}
+          onSectionChange={changeSettingsSection}
+          onClose={() => setSettingsSection(null)}
+        />
+      )}
       {deleteTarget && (
         <DeleteArticleDialog
           title={deleteTarget.title}

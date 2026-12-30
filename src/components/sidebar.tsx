@@ -8,6 +8,7 @@ export function Sidebar({
   searching,
   onSearch,
   onCollection,
+  onSettingsClick,
   hidden,
 }: {
   onAddClick: () => void;
@@ -15,6 +16,7 @@ export function Sidebar({
   searching: boolean;
   onSearch: () => void;
   onCollection: () => void;
+  onSettingsClick: () => void;
   hidden: boolean;
 }) {
   const { dark, toggleTheme } = useTheme();
@@ -67,17 +69,30 @@ export function Sidebar({
         <Icon name="plus" />
         <span>Add article</span>
       </button>
-      <button
-        type="button"
-        className="rail-button theme-toggle"
-        title={`${themeLabel} (Alt+Shift+D)`}
-        aria-label={themeLabel}
-        aria-keyshortcuts="Alt+Shift+D"
-        onClick={toggleTheme}
-      >
-        <Icon name="contrast" />
-        <span>{themeLabel}</span>
-      </button>
+      <div className="rail-footer">
+        <button
+          type="button"
+          className="rail-button"
+          title="Settings (Ctrl+,)"
+          aria-label="Settings"
+          aria-keyshortcuts="Control+,"
+          onClick={onSettingsClick}
+        >
+          <Icon name="settings" />
+          <span>Settings</span>
+        </button>
+        <button
+          type="button"
+          className="rail-button theme-toggle"
+          title={`${themeLabel} (Alt+Shift+D)`}
+          aria-label={themeLabel}
+          aria-keyshortcuts="Alt+Shift+D"
+          onClick={toggleTheme}
+        >
+          <Icon name="contrast" />
+          <span>{themeLabel}</span>
+        </button>
+      </div>
     </nav>
   );
 }
