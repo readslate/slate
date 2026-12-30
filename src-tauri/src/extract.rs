@@ -1,23 +1,88 @@
-use crate::document::{safe_url, Block, Document, Inline};
-use ego_tree::{iter::Edge, NodeRef};
-use scraper::{ElementRef, Html, Node, Selector};
+use dom_smoothie::{Config, Readability};
+use encoding_rs::{Encoding, UTF_8};
+use reqwest::{header::CONTENT_TYPE, StatusCode};
+use scraper::{ElementRef, Html, Selector};
 use std::time::Duration;
 use url::Url;
 
 pub(crate) mod metadata;
+#[cfg(desktop)]
+pub(crate) mod render;
+mod sanitize;
 mod x_article;
 use metadata::Metadata;
+use sanitize::{Mode, Sanitized};
 
-const MIN_TEXT: usize = 120;
 const MAX_BODY: usize = 10 << 20;
-const MAX_DOM_DEPTH: usize = 256;
-type DomNode<'a> = NodeRef<'a, Node>;
+pub(super) const MAX_DOM_DEPTH: usize = 256;
+
+const X_ARTICLE_UNAVAILABLE: &str = "X did not provide readable content for this article";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RenderedFallback {
+    None,
+    Optional,
+    Required,
+}
 
 pub struct Extracted {
     pub metadata: Metadata,
     pub html: String,
     pub text: String,
-    pub document: Option<Document>,
+    pub extraction_method: String,
+    rendered_fallback: RenderedFallback,
+}
+
+pub struct FetchError {
+    message: String,
+    status: Option<StatusCode>,
+    url: Option<Url>,
+}
+
+impl FetchError {
+    fn other(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            status: None,
+            url: None,
+        }
+    }
+
+    fn status(status: StatusCode, url: Url) -> Self {
+        Self {
+            message: format!("Unexpected HTTP status: {status}"),
+            status: Some(status),
+            url: Some(url),
+        }
+    }
+
+    pub(crate) fn allows_rendered_fallback(&self) -> bool {
+        matches!(
+            self.status,
+            Some(StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS)
+        )
+    }
+
+    pub(crate) fn url(&self) -> Option<&Url> {
+        self.url.as_ref()
+    }
+}
+
+impl From<FetchError> for String {
+    fn from(error: FetchError) -> Self {
+        error.message
+    }
+}
+
+impl Extracted {
+    pub(crate) fn needs_rendered_fallback(&self) -> bool {
+        self.rendered_fallback != RenderedFallback::None
+    }
+}
+
+pub(crate) struct RenderedPage {
+    pub html: String,
+    pub url: Url,
 }
 
 pub fn client() -> reqwest::Result<reqwest::Client> {
@@ -37,51 +102,145 @@ pub fn client() -> reqwest::Result<reqwest::Client> {
     builder.build()
 }
 
-pub async fn fetch(client: &reqwest::Client, url: Url) -> Result<(String, Url), String> {
+pub async fn fetch(client: &reqwest::Client, url: Url) -> Result<(String, Url), FetchError> {
     let mut response = client
         .get(url)
         .header("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")
         .header("Accept-Language", "en-US,en;q=0.9")
         .send()
         .await
-        .map_err(|error| format!("Fetch article: {error}"))?;
-    if !response.status().is_success() {
-        return Err(format!("Unexpected HTTP status: {}", response.status()));
-    }
+        .map_err(|error| FetchError::other(format!("Fetch article: {error}")))?;
     let final_url = response.url().clone();
+    if !response.status().is_success() {
+        return Err(FetchError::status(response.status(), final_url));
+    }
+    let content_type = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(|| FetchError::other("Response did not identify an HTML content type"))?;
+    validate_content_type(content_type).map_err(FetchError::other)?;
+    let charset = content_type_charset(content_type).map(str::to_owned);
     let mut bytes = Vec::new();
     while let Some(chunk) = response
         .chunk()
         .await
-        .map_err(|error| format!("Read article: {error}"))?
+        .map_err(|error| FetchError::other(format!("Read article: {error}")))?
     {
-        bytes.extend_from_slice(&chunk[..chunk.len().min(MAX_BODY - bytes.len())]);
-        if bytes.len() == MAX_BODY {
-            break;
+        if bytes.len() + chunk.len() > MAX_BODY {
+            return Err(FetchError::other("Article is too large"));
         }
+        bytes.extend_from_slice(&chunk);
     }
-    Ok((String::from_utf8_lossy(&bytes).into_owned(), final_url))
+    Ok((decode_html(&bytes, charset.as_deref()), final_url))
+}
+
+fn validate_content_type(content_type: &str) -> Result<&str, String> {
+    let media_type = content_type.split(';').next().unwrap_or_default().trim();
+    if media_type.eq_ignore_ascii_case("text/html")
+        || media_type.eq_ignore_ascii_case("application/xhtml+xml")
+    {
+        Ok(media_type)
+    } else if media_type.is_empty() {
+        Err("Response did not identify an HTML content type".into())
+    } else {
+        Err(format!("Unsupported content type: {media_type}"))
+    }
+}
+
+fn content_type_charset(content_type: &str) -> Option<&str> {
+    content_type.split(';').skip(1).find_map(|parameter| {
+        let (name, value) = parameter.split_once('=')?;
+        name.trim()
+            .eq_ignore_ascii_case("charset")
+            .then(|| value.trim().trim_matches(['"', '\'']))
+            .filter(|value| !value.is_empty())
+    })
+}
+
+fn decode_html(bytes: &[u8], charset: Option<&str>) -> String {
+    let meta = meta_charset(bytes);
+    let declared = charset
+        .filter(|label| !label.is_empty())
+        .or(meta.as_deref());
+    let encoding = declared
+        .and_then(|label| Encoding::for_label(label.as_bytes()))
+        .unwrap_or(UTF_8);
+    let (text, _, _) = encoding.decode(bytes);
+    text.into_owned()
+}
+
+fn meta_charset(bytes: &[u8]) -> Option<String> {
+    let prefix = &bytes[..bytes.len().min(4096)];
+    let lower = prefix
+        .iter()
+        .map(u8::to_ascii_lowercase)
+        .collect::<Vec<_>>();
+    let needle = b"charset";
+    let mut offset = 0;
+    while let Some(position) = lower[offset..]
+        .windows(needle.len())
+        .position(|window| window == needle)
+    {
+        let mut cursor = offset + position + needle.len();
+        while cursor < lower.len() && lower[cursor].is_ascii_whitespace() {
+            cursor += 1;
+        }
+        if lower.get(cursor) == Some(&b'=') {
+            cursor += 1;
+            while cursor < lower.len() && lower[cursor].is_ascii_whitespace() {
+                cursor += 1;
+            }
+            let quote = lower
+                .get(cursor)
+                .copied()
+                .filter(|byte| matches!(byte, b'"' | b'\''));
+            if quote.is_some() {
+                cursor += 1;
+            }
+            let start = cursor;
+            while cursor < lower.len() {
+                let byte = lower[cursor];
+                if quote.is_some_and(|quote| byte == quote)
+                    || byte.is_ascii_whitespace()
+                    || matches!(byte, b';' | b'>' | b'/')
+                {
+                    break;
+                }
+                cursor += 1;
+            }
+            if cursor > start {
+                return String::from_utf8(lower[start..cursor].to_vec()).ok();
+            }
+        }
+        offset += position + needle.len();
+    }
+    None
 }
 
 pub fn article(source: &str, base: &Url) -> Result<Extracted, String> {
     let page = Html::parse_document(source);
     let structured = Metadata::structured(&page);
+    let scope = dominant_scope(&page);
     let host = base.host_str().unwrap_or_default();
-    if let [_, "article", id] = base.path().trim_matches('/').split('/').collect::<Vec<_>>()[..] {
-        if matches!(
-            host,
-            "x.com" | "www.x.com" | "twitter.com" | "www.twitter.com"
-        ) && !id.is_empty()
-            && id.bytes().all(|byte| byte.is_ascii_digit())
-        {
-            return x_article::body(&page, id)
-                .and_then(|html| {
-                    let fragment = Html::parse_fragment(&html);
-                    extract_root(&page, fragment.root_element(), base, &structured, true)
-                })
-                .ok_or_else(|| "X did not provide readable content for this article".into());
+
+    if let Some((kind, id)) = x_route(base) {
+        if let Some(html) = x_article::body(&page, id) {
+            let content = sanitize::html(&html, base, Mode::Content)
+                .filter(Sanitized::visible)
+                .ok_or(X_ARTICLE_UNAVAILABLE)?;
+            let metadata = Metadata::read(&page, scope, base, &structured);
+            return Ok(extracted(metadata, content, "x"));
         }
+        let metadata = Metadata::read(&page, scope, base, &structured);
+        let rendered_fallback = if kind == "article" {
+            RenderedFallback::Required
+        } else {
+            RenderedFallback::Optional
+        };
+        return Ok(fallback(metadata, rendered_fallback));
     }
+
     let substack = host == "substack.com"
         || host.ends_with(".substack.com")
         || page
@@ -90,350 +249,159 @@ pub fn article(source: &str, base: &Url) -> Result<Extracted, String> {
             .filter_map(|image| Url::parse(image).ok())
             .any(|image| image.host_str() == Some("substackcdn.com"));
     if substack && base.path().starts_with("/p/") {
-        return page
+        let root = page
             .select(&select(".body.markup"))
-            .filter(|root| !noisy(*root))
-            .find_map(|root| extract_root(&page, root, base, &structured, true))
-            .ok_or_else(|| "Substack did not provide readable content for this post".into());
+            .max_by_key(|element| element.text().collect::<String>().len())
+            .ok_or("Substack did not provide readable content for this post")?;
+        let content = sanitize::element(root, base, Mode::Content)
+            .filter(Sanitized::visible)
+            .ok_or("Substack did not provide readable content for this post")?;
+        let metadata = Metadata::read(&page, root, base, &structured);
+        return Ok(extracted(metadata, content, "substack"));
     }
-    article_roots(&page)
-        .into_iter()
-        .find_map(|root| extract_root(&page, root, base, &structured, false))
-        .ok_or_else(|| "Could not find readable article content".into())
+
+    let metadata = Metadata::read(&page, scope, base, &structured);
+    if let Some(content) = readability(source, base) {
+        return Ok(extracted(metadata, content, "readability"));
+    }
+    if let Some(content) = body_content(&page, base) {
+        return Ok(extracted(metadata, content, "body"));
+    }
+    Ok(empty(metadata))
 }
 
-fn extract_root(
-    page: &Html,
-    root: ElementRef<'_>,
-    base: &Url,
-    structured: &[serde_json::Value],
-    trusted_root: bool,
-) -> Option<Extracted> {
-    let metadata = Metadata::read(page, root, base, structured);
-    let semantic = metadata.article_entity
-        || std::iter::once(root)
-            .chain(root.ancestors().filter_map(ElementRef::wrap))
-            .any(|element| element.value().name() == "article");
-    let body = convert_body(root, base, &metadata.title)?;
-    if (trusted_root && (!body.has_prose || body.document.is_none()))
-        || (body.length < MIN_TEXT && !((semantic || trusted_root) && body.has_prose))
-    {
+pub(crate) fn rendered_fallback(
+    initial: Extracted,
+    rendered: Option<&RenderedPage>,
+) -> Result<Extracted, String> {
+    match initial.rendered_fallback {
+        RenderedFallback::None => Ok(initial),
+        RenderedFallback::Optional => Ok(rendered
+            .and_then(|page| from_rendered(&page.html, &page.url))
+            .unwrap_or(initial)),
+        RenderedFallback::Required => {
+            let page = rendered.ok_or(X_ARTICLE_UNAVAILABLE)?;
+            let document = Html::parse_document(&page.html);
+            from_x_rendered(&document, &page.url).ok_or_else(|| X_ARTICLE_UNAVAILABLE.into())
+        }
+    }
+}
+
+pub(crate) fn rendered_article(page: &RenderedPage) -> Option<Extracted> {
+    from_rendered(&page.html, &page.url).filter(|extracted| {
+        extracted.text.chars().count() >= 200 || extracted.html.contains("<img")
+    })
+}
+
+fn from_rendered(source: &str, base: &Url) -> Option<Extracted> {
+    let page = Html::parse_document(source);
+    if is_x_url(base) {
+        if let Some(extracted) = from_x_rendered(&page, base) {
+            return Some(extracted);
+        }
+    }
+    let structured = Metadata::structured(&page);
+    let metadata = Metadata::read(&page, dominant_scope(&page), base, &structured);
+    if let Some(content) = readability(source, base) {
+        return Some(extracted(metadata, content, "rendered"));
+    }
+    let content = body_content(&page, base)?;
+    if is_x_url(base) && !content.useful() {
         return None;
     }
-    Some(Extracted {
-        metadata,
-        html: body.html,
-        text: body.text,
-        document: body.document,
-    })
+    Some(extracted(metadata, content, "rendered"))
 }
 
-pub(crate) fn recover_document(html: &str, base: &Url, title: &str) -> Option<Document> {
-    let fragment = Html::parse_fragment(html);
-    convert_body(fragment.root_element(), base, title)?.document
-}
-
-struct ConvertedBody {
-    html: String,
-    text: String,
-    document: Option<Document>,
-    length: usize,
-    has_prose: bool,
-}
-
-fn convert_body(root: ElementRef<'_>, base: &Url, title: &str) -> Option<ConvertedBody> {
-    let html = normalize_root(root, base)?;
-    let fragment = Html::parse_fragment(&html);
-    let mut blocks = flow(*fragment.root_element(), true);
-    if blocks
-        .first()
-        .is_some_and(|first| first.kind == "heading" && title_key(&first.text) == title_key(title))
-    {
-        blocks.remove(0);
+fn from_x_rendered(page: &Html, base: &Url) -> Option<Extracted> {
+    let body = x_article::rendered_body(page)?;
+    let content = sanitize::element(body, base, Mode::Content).filter(Sanitized::visible)?;
+    let structured = Metadata::structured(page);
+    let mut metadata = Metadata::read(page, dominant_scope(page), base, &structured);
+    if let Some(title) = x_article::rendered_title(page) {
+        metadata.title = title;
     }
-    let (original_length, original_prose) = readable_body(&blocks);
-    let document = Document::new(
-        blocks
-            .into_iter()
-            .flat_map(Block::with_readable_defaults)
-            .collect(),
-    );
-    let (length, has_prose) = readable_body(&document.blocks);
-    let text = if length > 0 {
-        document.plain_text()
-    } else {
-        fragment.root_element().text().collect()
+    Some(extracted(metadata, content, "x"))
+}
+
+fn body_content(page: &Html, base: &Url) -> Option<Sanitized> {
+    let body = page.select(&select("body")).next()?;
+    sanitize::element(body, base, Mode::Body).filter(Sanitized::visible)
+}
+
+fn readability(source: &str, base: &Url) -> Option<Sanitized> {
+    let config = Config {
+        keep_classes: true,
+        strict_visibility: true,
+        ..Config::default()
     };
-    let document = (length > 0 && document.valid()).then_some(document);
-    Some(ConvertedBody {
-        html,
-        text,
-        length: length.max(original_length),
-        has_prose: has_prose || original_prose,
-        document,
-    })
+    let cleaned = sanitize::preclean(source);
+    let mut reader = Readability::new(cleaned.as_str(), Some(base.as_str()), Some(config)).ok()?;
+    let article = reader.parse().ok()?;
+    sanitize::html(&article.content, base, Mode::Content).filter(Sanitized::useful)
 }
 
-fn normalize_root(root: ElementRef<'_>, base: &Url) -> Option<String> {
-    let mut depth = 0;
-    for edge in root.traverse() {
-        match edge {
-            Edge::Open(_) => {
-                depth += 1;
-                if depth > MAX_DOM_DEPTH {
-                    return None;
-                }
-            }
-            Edge::Close(_) => depth -= 1,
-        }
+fn extracted(metadata: Metadata, content: Sanitized, method: &str) -> Extracted {
+    let rendered_fallback = if method == "body" && !content.useful() {
+        RenderedFallback::Optional
+    } else {
+        RenderedFallback::None
+    };
+    Extracted {
+        metadata,
+        html: content.html,
+        text: content.text,
+        extraction_method: method.into(),
+        rendered_fallback,
     }
-    let mut html = String::new();
-    for child in root.children() {
-        normalize(child, base, &mut html);
-    }
-    Some(html)
 }
 
-fn readable_body(blocks: &[Block]) -> (usize, bool) {
-    let mut length = 0;
-    let mut prose = false;
-    for block in blocks {
-        if matches!(
-            block.kind.as_str(),
-            "paragraph" | "list_item" | "table_cell" | "code"
-        ) {
-            let plain_text = block.inlines.is_empty()
-                || block
-                    .inlines
-                    .iter()
-                    .any(|inline| inline.kind == "text" && metadata::usable(&inline.text));
-            if plain_text && metadata::usable(&block.text) {
-                length += block.text.chars().count();
-                prose |= block.kind == "paragraph";
-            }
-        }
-        let (child_length, child_prose) = readable_body(&block.children);
-        length += child_length;
-        prose |= child_prose;
+fn fallback(metadata: Metadata, rendered_fallback: RenderedFallback) -> Extracted {
+    Extracted {
+        metadata,
+        html: String::new(),
+        text: String::new(),
+        extraction_method: "empty".into(),
+        rendered_fallback,
     }
-    (length, prose)
 }
 
-fn title_key(title: &str) -> String {
-    title
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
+fn empty(metadata: Metadata) -> Extracted {
+    fallback(metadata, RenderedFallback::Optional)
+}
+
+fn is_x_host(host: &str) -> bool {
+    matches!(
+        host,
+        "x.com" | "www.x.com" | "twitter.com" | "www.twitter.com"
+    )
+}
+
+fn is_x_url(base: &Url) -> bool {
+    base.host_str().is_some_and(is_x_host)
+}
+
+fn x_route(base: &Url) -> Option<(&str, &str)> {
+    if !is_x_url(base) {
+        return None;
+    }
+    let [_, kind, id] = base.path().trim_matches('/').split('/').collect::<Vec<_>>()[..] else {
+        return None;
+    };
+    (matches!(kind, "article" | "status")
+        && !id.is_empty()
+        && id.bytes().all(|byte| byte.is_ascii_digit()))
+    .then_some((kind, id))
+}
+
+fn dominant_scope(page: &Html) -> ElementRef<'_> {
+    page.select(&select("article, main, [role=main]"))
+        .max_by_key(|element| element.text().collect::<String>().len())
+        .or_else(|| page.select(&select("body")).next())
+        .unwrap_or_else(|| page.root_element())
 }
 
 fn select(css: &str) -> Selector {
     Selector::parse(css).expect("valid static selector")
-}
-
-fn element_name(node: DomNode<'_>) -> &str {
-    node.value()
-        .as_element()
-        .map_or("", |element| element.name())
-}
-
-fn attributes(element: ElementRef<'_>) -> String {
-    format!(
-        "{} {}",
-        element.attr("class").unwrap_or_default(),
-        element.attr("id").unwrap_or_default()
-    )
-    .to_ascii_lowercase()
-}
-
-fn in_chrome(element: ElementRef<'_>) -> bool {
-    noisy(element)
-        || element
-            .ancestors()
-            .filter_map(ElementRef::wrap)
-            .take_while(|ancestor| ancestor.value().name() != "body")
-            .any(noisy)
-}
-
-fn article_roots(page: &Html) -> Vec<ElementRef<'_>> {
-    let mut candidates = Vec::new();
-    let mut fallbacks = Vec::new();
-    for element in page.select(&select("article, main, [role=main], div, section")) {
-        if in_chrome(element) {
-            continue;
-        }
-        let (len, density, score) = body_score(element);
-        if len == 0 {
-            continue;
-        }
-        let bonus = match element.value().name() {
-            "article" => 30.0,
-            "main" => 20.0,
-            _ if element.attr("role") == Some("main") => 20.0,
-            "div" | "section"
-                if [
-                    "article", "post", "entry", "story", "content", "body", "blog", "main", "text",
-                    " prose",
-                ]
-                .iter()
-                .any(|hint| attributes(element).contains(hint)) =>
-            {
-                15.0
-            }
-            _ => {
-                if len >= MIN_TEXT && density <= 0.5 {
-                    fallbacks.push((element, len));
-                }
-                continue;
-            }
-        };
-        candidates.push((element, score + bonus));
-    }
-    candidates.sort_by(|left, right| right.1.total_cmp(&left.1));
-    // Prefer the inner root when its score is close enough to its containing wrapper.
-    let (preferred, wrappers): (Vec<_>, Vec<_>) =
-        candidates.iter().copied().partition(|(root, score)| {
-            !candidates.iter().any(|(other, other_score)| {
-                (root.value().name() != "article" || other.value().name() == "article")
-                    && *other_score >= score * 0.85
-                    && other.ancestors().any(|ancestor| ancestor.id() == root.id())
-            })
-        });
-    fallbacks.sort_by_key(|(_, length)| std::cmp::Reverse(*length));
-    preferred
-        .into_iter()
-        .chain(wrappers)
-        .map(|(root, _)| root)
-        .chain(fallbacks.into_iter().map(|(root, _)| root))
-        .chain(page.select(&select("body")).take(1))
-        .collect()
-}
-
-fn body_score(root: ElementRef<'_>) -> (usize, f64, f64) {
-    let mut skip_depth = 0;
-    let mut links = 0;
-    let mut length = 0;
-    let mut link_length = 0;
-    let mut words = 0;
-    let mut structure = 0;
-    for edge in root.traverse() {
-        match edge {
-            Edge::Open(node) if skip_depth > 0 || ElementRef::wrap(node).is_some_and(noisy) => {
-                skip_depth += 1
-            }
-            Edge::Close(_) if skip_depth > 0 => skip_depth -= 1,
-            Edge::Open(node) => match node.value() {
-                Node::Text(text) => {
-                    let text = text.trim();
-                    let len = text.chars().count();
-                    length += len;
-                    words += text.split_whitespace().count();
-                    if links > 0 {
-                        link_length += len;
-                    }
-                }
-                Node::Element(element) => match element.name() {
-                    "a" => links += 1,
-                    "p" => structure += 10,
-                    "pre" => structure += 6,
-                    "img" => structure += 2,
-                    _ => {}
-                },
-                _ => {}
-            },
-            Edge::Close(node) if element_name(node) == "a" => links -= 1,
-            _ => {}
-        }
-    }
-    let density = if length == 0 {
-        0.0
-    } else {
-        link_length as f64 / length as f64
-    };
-    let score = words as f64 * (1.0 - density) + structure as f64;
-    (
-        length,
-        density,
-        if density > 0.5 { score * 0.3 } else { score },
-    )
-}
-
-fn noisy(element: ElementRef<'_>) -> bool {
-    const TAGS: &[&str] = &[
-        "script", "style", "noscript", "template", "iframe", "form", "button", "input", "select",
-        "textarea", "nav", "header", "footer", "aside", "svg", "link", "meta", "object", "embed",
-        "picture", "source", "canvas", "video", "audio", "map", "area",
-    ];
-    const HINTS: &[&str] = &[
-        "advert",
-        "sponsor",
-        "promo",
-        "banner",
-        "newsletter",
-        "subscribe",
-        "subscription-widget",
-        "signup",
-        "share",
-        "social",
-        "related",
-        "recommended",
-        "comment",
-        "popup",
-        "modal",
-        "cookie",
-        "consent",
-        "paywall",
-        "breadcrumb",
-        "sidebar",
-        "widget",
-        "byline",
-        "author-box",
-    ];
-    let hints = attributes(element);
-    element.attr("hidden").is_some()
-        || element.attr("aria-hidden") == Some("true")
-        || TAGS.contains(&element.value().name())
-        || HINTS.iter().any(|hint| hints.contains(hint))
-}
-
-fn tracking_image(image: ElementRef<'_>) -> bool {
-    let src = image.attr("src").unwrap_or_default();
-    let hints = format!(
-        "{src} {} {}",
-        attributes(image),
-        image.attr("alt").unwrap_or_default()
-    )
-    .to_ascii_lowercase();
-    let tiny = |value: &str| {
-        value
-            .trim()
-            .trim_end_matches("px")
-            .parse::<u32>()
-            .is_ok_and(|pixels| (1..=2).contains(&pixels))
-    };
-    src.trim().is_empty()
-        || ["width", "height"].iter().any(|dimension| {
-            image.attr(dimension).is_some_and(tiny)
-                || image
-                    .attr("style")
-                    .unwrap_or_default()
-                    .split(';')
-                    .filter_map(|declaration| declaration.split_once(':'))
-                    .any(|(name, value)| name.trim().eq_ignore_ascii_case(dimension) && tiny(value))
-        })
-        || [
-            "tracking-pixel",
-            "tracking_pixel",
-            "pixel.gif",
-            "pixel.png",
-            "spacer",
-            "beacon",
-            "1x1",
-            "blank.gif",
-            "transparent.gif",
-        ]
-        .iter()
-        .any(|hint| hints.contains(hint))
 }
 
 fn escape(output: &mut String, text: &str) {
@@ -466,450 +434,12 @@ fn resolve(base: &Url, value: &str, allow_mail: bool) -> Option<Url> {
         .filter(|url| safe_url(url, allow_mail))
 }
 
-fn structural(tag: &str) -> bool {
-    matches!(
-        tag,
-        "p" | "div"
-            | "article"
-            | "main"
-            | "section"
-            | "h1"
-            | "h2"
-            | "h3"
-            | "h4"
-            | "h5"
-            | "h6"
-            | "ul"
-            | "ol"
-            | "li"
-            | "blockquote"
-            | "pre"
-            | "figure"
-            | "figcaption"
-            | "hr"
-            | "table"
-            | "thead"
-            | "tbody"
-            | "tfoot"
-            | "tr"
-            | "td"
-            | "th"
-    )
-}
-
-fn normalize(node: DomNode<'_>, base: &Url, output: &mut String) {
-    if let Node::Text(text) = node.value() {
-        escape(output, text);
-        return;
+pub(crate) fn safe_url(url: &Url, allow_mail: bool) -> bool {
+    match url.scheme() {
+        "http" | "https" => url.has_host(),
+        "mailto" => allow_mail && !url.path().is_empty(),
+        _ => false,
     }
-    let Some(element) = ElementRef::wrap(node) else {
-        return;
-    };
-    let source_tag = element.value().name();
-    if noisy(element) || (source_tag == "img" && tracking_image(element)) {
-        return;
-    }
-    let tag = match source_tag {
-        "div" | "main" | "article" | "section" => "div",
-        tag if structural(tag) => tag,
-        "code" | "a" | "strong" | "b" | "i" | "em" | "u" | "s" | "del" | "ins" | "mark"
-        | "small" | "sub" | "sup" | "img" | "br" | "time" => source_tag,
-        _ => {
-            for child in node.children() {
-                normalize(child, base, output);
-            }
-            return;
-        }
-    };
-    let image_src = element
-        .attr("src")
-        .and_then(|src| resolve(base, src, false));
-    if tag == "img" && image_src.is_none() {
-        return;
-    }
-    output.push('<');
-    output.push_str(tag);
-    let allowed: &[&str] = match tag {
-        "a" => &["title"],
-        "img" => &["alt", "title"],
-        "code" | "pre" => &["class"],
-        "time" => &["datetime"],
-        "td" | "th" => &["colspan", "rowspan"],
-        _ => &[],
-    };
-    for name in allowed {
-        if let Some(value) = element.attr(name) {
-            attr(output, name, value.trim());
-        }
-    }
-    if tag == "a" {
-        if let Some(href) = element
-            .attr("href")
-            .and_then(|href| resolve(base, href, true))
-        {
-            attr(output, "href", href.as_str());
-        }
-    }
-    if let Some(src) = image_src.filter(|_| tag == "img") {
-        attr(output, "src", src.as_str());
-    }
-    output.push('>');
-    if matches!(tag, "br" | "hr" | "img") {
-        return;
-    }
-    if tag == "pre" {
-        let only_code = node
-            .children()
-            .filter(|child| !matches!(child.value(), Node::Text(text) if text.trim().is_empty()))
-            .collect::<Vec<_>>();
-        if let [code] = &only_code[..] {
-            if let Some(code) =
-                ElementRef::wrap(*code).filter(|element| element.value().name() == "code")
-            {
-                output.push_str("<code");
-                if let Some(class) = code.attr("class") {
-                    attr(output, "class", class);
-                }
-                output.push('>');
-                escape(output, &pre_text(*code));
-                output.push_str("</code></pre>");
-                return;
-            }
-        }
-        escape(output, &pre_text(node));
-    } else {
-        for child in node.children() {
-            normalize(child, base, output);
-        }
-    }
-    output.push_str("</");
-    output.push_str(tag);
-    output.push('>');
-}
-
-fn pre_text(node: DomNode<'_>) -> String {
-    let mut out = String::new();
-    for child in node.children() {
-        if let Node::Text(text) = child.value() {
-            out.push_str(text);
-        }
-        if let Some(element) = ElementRef::wrap(child).filter(|element| !noisy(*element)) {
-            let name = element.value().name();
-            if name == "br" {
-                out.push('\n');
-                continue;
-            }
-            let line = structural(name);
-            if line && !out.is_empty() && !out.ends_with('\n') {
-                out.push('\n');
-            }
-            let text = pre_text(child);
-            out.push_str(&text);
-            if line && !text.is_empty() && !text.ends_with('\n') {
-                out.push('\n');
-            }
-        }
-    }
-    out
-}
-
-fn flow(node: DomNode<'_>, allow_images: bool) -> Vec<Block> {
-    let mut blocks = Vec::new();
-    let mut inlines = Vec::new();
-    flow_children(node, allow_images, &mut blocks, &mut inlines);
-    flush(&mut blocks, &mut inlines);
-    blocks
-}
-
-fn flow_children(
-    node: DomNode<'_>,
-    allow_images: bool,
-    blocks: &mut Vec<Block>,
-    inlines: &mut Vec<Inline>,
-) {
-    for child in node.children() {
-        let tag = element_name(child);
-        if structural(tag) || tag == "img" {
-            flush(blocks, inlines);
-            blocks.extend(convert(child, allow_images));
-        } else if child
-            .descendants()
-            .skip(1)
-            .any(|nested| structural(element_name(nested)) || element_name(nested) == "img")
-        {
-            flow_children(child, allow_images, blocks, inlines);
-        } else {
-            collect_inline(child, &[], "", inlines);
-        }
-    }
-}
-
-fn flush(blocks: &mut Vec<Block>, pending: &mut Vec<Inline>) {
-    let mut part = Vec::new();
-    for item in std::mem::take(pending) {
-        if item.kind == "break"
-            && part
-                .last()
-                .is_some_and(|last: &Inline| last.kind == "break")
-        {
-            push_paragraph(blocks, std::mem::take(&mut part));
-        } else {
-            part.push(item);
-        }
-    }
-    push_paragraph(blocks, part);
-}
-
-fn push_paragraph(blocks: &mut Vec<Block>, inlines: Vec<Inline>) {
-    let mut block = Block::new("paragraph");
-    block.set_inlines(trim_inlines(inlines));
-    if !block.text.trim().is_empty() {
-        blocks.push(block);
-    }
-}
-
-fn collect_inline(node: DomNode<'_>, marks: &[String], href: &str, out: &mut Vec<Inline>) {
-    if let Node::Text(text) = node.value() {
-        let mut sanitized = String::new();
-        for character in text.chars() {
-            if matches!(character, ' ' | '\t' | '\n' | '\r' | '\x0c') {
-                if !sanitized.ends_with(' ') {
-                    sanitized.push(' ');
-                }
-            } else {
-                sanitized.push(character);
-            }
-        }
-        if out
-            .last()
-            .is_none_or(|previous| previous.kind == "break" || previous.text.ends_with(' '))
-        {
-            sanitized = sanitized.trim_start_matches(' ').to_owned();
-        }
-        if sanitized.is_empty() {
-            return;
-        }
-        let kind = if href.is_empty() { "text" } else { "link" };
-        if let Some(previous) = out.last_mut().filter(|previous| {
-            previous.kind == kind && previous.marks == marks && previous.href == href
-        }) {
-            previous.text.push_str(&sanitized);
-        } else {
-            out.push(Inline {
-                kind: kind.into(),
-                text: sanitized,
-                href: href.into(),
-                marks: marks.to_vec(),
-            });
-        }
-        return;
-    }
-    let Some(element) = ElementRef::wrap(node) else {
-        return;
-    };
-    let tag = element.value().name();
-    if tag == "br" {
-        out.push(Inline {
-            kind: "break".into(),
-            ..Inline::default()
-        });
-        return;
-    }
-    if tag == "img" {
-        return;
-    }
-    let mark = match tag {
-        "b" | "strong" => "bold",
-        "i" | "em" => "italic",
-        "code" => "code",
-        _ => "",
-    };
-    let mut marks = marks.to_vec();
-    if !mark.is_empty() && !marks.iter().any(|existing| existing == mark) {
-        marks.push(mark.into());
-    }
-    let href = if tag == "a" {
-        element.attr("href").unwrap_or_default()
-    } else {
-        href
-    };
-    for child in node.children() {
-        collect_inline(child, &marks, href, out);
-    }
-}
-
-fn trim_inlines(mut inlines: Vec<Inline>) -> Vec<Inline> {
-    let meaningful = |inline: &Inline| inline.kind != "break" && !inline.text.trim().is_empty();
-    let Some(first) = inlines.iter().position(meaningful) else {
-        return Vec::new();
-    };
-    let last = inlines.iter().rposition(meaningful).unwrap_or(first);
-    inlines.truncate(last + 1);
-    inlines.drain(..first);
-    for index in 0..inlines.len() {
-        let before_break = inlines
-            .get(index + 1)
-            .is_some_and(|next| next.kind == "break");
-        let after_break = index > 0 && inlines[index - 1].kind == "break";
-        let last = index + 1 == inlines.len();
-        let mut text = inlines[index].text.as_str();
-        if index == 0 || after_break {
-            text = text.trim_start_matches(' ');
-        }
-        if last || before_break {
-            text = text.trim_end_matches(' ');
-        }
-        inlines[index].text = text.to_owned();
-    }
-    inlines.retain(|inline| inline.kind == "break" || !inline.text.is_empty());
-    inlines
-}
-
-fn inline_children(node: DomNode<'_>) -> Vec<Inline> {
-    let mut inlines = Vec::new();
-    for child in node.children() {
-        collect_inline(child, &[], "", &mut inlines);
-    }
-    trim_inlines(inlines)
-}
-
-fn convert(node: DomNode<'_>, allow_images: bool) -> Vec<Block> {
-    let Some(element) = ElementRef::wrap(node) else {
-        return Vec::new();
-    };
-    let tag = element.value().name();
-    let block = match tag {
-        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
-            let mut heading = Block::new("heading");
-            heading.level = tag[1..].parse().ok();
-            heading.set_inlines(inline_children(node));
-            if heading.text.is_empty() {
-                return Vec::new();
-            }
-            heading
-        }
-        "blockquote" => {
-            let mut quote = Block::new("quote");
-            quote.children = flow(node, allow_images);
-            if quote.children.is_empty() {
-                return Vec::new();
-            }
-            quote
-        }
-        "ul" | "ol" => {
-            let mut list = Block::new("list");
-            list.ordered = (tag == "ol").then_some(true);
-            for child in node.children().filter(|child| element_name(*child) == "li") {
-                let mut item = Block::new("list_item");
-                let mut content = flow(child, allow_images);
-                if content
-                    .first()
-                    .is_some_and(|first| first.kind == "paragraph")
-                {
-                    item.set_inlines(content.remove(0).inlines);
-                }
-                item.children = content;
-                if !item.text.is_empty() || !item.children.is_empty() {
-                    list.children.push(item);
-                }
-            }
-            if list.children.is_empty() {
-                return Vec::new();
-            }
-            list
-        }
-        "pre" => {
-            let mut code = Block::new("code");
-            code.text = pre_text(node).trim_matches('\n').to_owned();
-            if code.text.trim().is_empty() {
-                return Vec::new();
-            }
-            let class = element
-                .select(&select("code"))
-                .next()
-                .and_then(|code| code.attr("class"))
-                .or(element.attr("class"))
-                .unwrap_or_default();
-            code.language = class
-                .split_whitespace()
-                .find_map(|class| {
-                    class
-                        .strip_prefix("language-")
-                        .or_else(|| class.strip_prefix("lang-"))
-                })
-                .unwrap_or_default()
-                .into();
-            code
-        }
-        "img" if allow_images => image(element),
-        "img" => return Vec::new(),
-        "figure" if allow_images => {
-            let Some(img) = element.select(&select("img")).next() else {
-                return flow(node, allow_images);
-            };
-            let mut photo = image(img);
-            if let Some(caption) = element.select(&select("figcaption")).next() {
-                photo.set_inlines(inline_children(*caption));
-            }
-            photo
-        }
-        "hr" => Block::new("divider"),
-        "table" => {
-            let rows: Vec<_> = element
-                .select(&select("tr"))
-                .filter(|row| {
-                    row.ancestors()
-                        .find(|parent| element_name(*parent) == "table")
-                        .is_some_and(|parent| parent.id() == node.id())
-                })
-                .collect();
-            let data_table = rows
-                .iter()
-                .any(|row| row.children().any(|child| element_name(child) == "th"));
-            if !data_table {
-                return flow(node, false);
-            }
-            let mut table = Block::new("table");
-            for row in rows {
-                let mut converted = Block::new("table_row");
-                for cell in row
-                    .children()
-                    .filter_map(ElementRef::wrap)
-                    .filter(|cell| matches!(cell.value().name(), "td" | "th"))
-                {
-                    let mut block = Block::new("table_cell");
-                    block.header = (cell.value().name() == "th").then_some(true);
-                    block.col_span = Some(span(cell, "colspan"));
-                    block.row_span = Some(span(cell, "rowspan"));
-                    block.set_inlines(inline_children(*cell));
-                    converted.children.push(block);
-                }
-                if !converted.children.is_empty() {
-                    table.children.push(converted);
-                }
-            }
-            if table.children.is_empty() {
-                return Vec::new();
-            }
-            table
-        }
-        _ => return flow(node, allow_images),
-    };
-    vec![block]
-}
-
-fn span(cell: ElementRef<'_>, name: &str) -> u32 {
-    cell.attr(name)
-        .and_then(|span| span.parse::<u32>().ok())
-        .filter(|span| *span > 0)
-        .unwrap_or(1)
-}
-
-fn image(element: ElementRef<'_>) -> Block {
-    let mut image = Block::new("image");
-    image.src = element.attr("src").unwrap_or_default().into();
-    image.alt = element.attr("alt").unwrap_or_default().into();
-    image
 }
 
 #[cfg(test)]
@@ -917,7 +447,6 @@ mod tests {
     use super::*;
 
     const OLD_STYLE: &str = include_str!("../tests/fixtures/old-style.html");
-
     const SPARSE: &str = include_str!("../tests/fixtures/sparse-blog.html");
     const COMPETING: &str = include_str!("../tests/fixtures/competing-metadata.html");
 
@@ -933,9 +462,16 @@ mod tests {
             let result = article(&format!("{prefix}{body}{chrome}"), url).unwrap();
             assert_eq!(result.text, "A short post.");
             assert!(result.html.contains("<strong>post</strong>"));
-            assert!(article(&format!("{prefix}{chrome}"), url).is_err());
+            assert!(!result.html.contains("Sign up"));
+            assert_eq!(result.extraction_method, "substack");
+            assert_eq!(
+                article(&format!("{prefix}{chrome}"), url).err().as_deref(),
+                Some("Substack did not provide readable content for this post")
+            );
         }
-        assert!(article(chrome, &custom).is_ok());
+        let generic = article(chrome, &custom).unwrap();
+        assert_ne!(generic.extraction_method, "substack");
+        assert!(generic.text.contains("Discussion about this post"));
     }
 
     #[test]
@@ -957,19 +493,98 @@ mod tests {
             r#"<meta property="og:title" content="Example"><script>kind:"Result.Ok",value:{literal}</script>"#
         );
         let extracted = article(&html, &url).unwrap();
+        assert_eq!(extracted.extraction_method, "x");
         assert!(extracted
             .html
-            .contains("😀 <strong>bold</strong> &lt;safe&gt;"));
-        assert!(extracted
-            .html
-            .contains("<ol><li>First</li><li>Second</li></ol>"));
-        assert!(extracted.document.is_some());
+            .contains("<strong>bold</strong> &lt;safe&gt;"));
+        assert!(extracted.html.contains(
+            "<ol><li data-text-block=\"b3\">First</li><li data-text-block=\"b4\">Second</li></ol>"
+        ));
         let other = Url::parse("https://x.com/writer/article/456").unwrap();
+        let fallback = article(&html, &other).unwrap();
+        assert!(fallback.needs_rendered_fallback());
         assert_eq!(
-            article(&html, &other).err().as_deref(),
-            Some("X did not provide readable content for this article")
+            rendered_fallback(fallback, None).err().as_deref(),
+            Some(X_ARTICLE_UNAVAILABLE)
         );
-        assert!(article("<main>Sign in</main>", &url).is_err());
+        let shell = article("<main>Sign in</main>", &url).unwrap();
+        assert!(shell.needs_rendered_fallback());
+        assert_eq!(
+            rendered_fallback(shell, None).err().as_deref(),
+            Some(X_ARTICLE_UNAVAILABLE)
+        );
+    }
+
+    #[test]
+    fn x_rendered_article_extracts_article_body_and_rejects_login_walls() {
+        let url = Url::parse("https://x.com/writer/article/123").unwrap();
+        let status = Url::parse("https://x.com/writer/status/123").unwrap();
+        let static_shell = "<html><body><main>Post Log in Sign up</main></body></html>";
+        let rendered = r#"<html><head>
+            <meta property="og:title" content="Fallback title">
+            <meta property="og:description" content="A description from X.">
+            <meta name="author" content="Ada">
+            <meta property="article:published_time" content="2026-12-13T14:16:20Z">
+            </head><body><div class="relative flex flex-col">
+            <h1 data-article-part="title">How to Hire <em>Engineers</em> in 2027</h1>
+            <div data-article-part="byline"><span>11 min read</span></div>
+            <div data-article-part="body"><style>.x{}</style><div class="x-article-body">
+            <p>First paragraph with <strong>bold</strong> and <a href="/link">a link</a>.</p>
+            <script>alert(1)</script><h2>Heading</h2><ul><li>One</li><li>Two</li></ul>
+            <img src="https://pbs.twimg.com/media/example.jpg"></div></div>
+            </div></body></html>"#;
+        for (page_url, initial) in [
+            (&url, article(static_shell, &url).unwrap()),
+            (&status, article(static_shell, &status).unwrap()),
+        ] {
+            assert!(initial.needs_rendered_fallback());
+            let result = rendered_fallback(
+                initial,
+                Some(&RenderedPage {
+                    html: rendered.into(),
+                    url: page_url.clone(),
+                }),
+            )
+            .unwrap();
+            assert_eq!(result.extraction_method, "x");
+            assert_eq!(result.metadata.title, "How to Hire Engineers in 2027");
+            assert_eq!(result.metadata.authors, ["Ada"]);
+            assert_eq!(
+                result.metadata.published_at.as_deref(),
+                Some("2026-12-13T14:16:20Z")
+            );
+            assert!(result.text.contains("First paragraph"));
+            assert!(result.text.contains("Heading"));
+            assert!(result.html.contains("<strong>bold</strong>"));
+            assert!(result.html.contains("https://x.com/link"));
+            assert!(result
+                .html
+                .contains("https://pbs.twimg.com/media/example.jpg"));
+            assert!(!result.html.contains("<script"));
+            assert!(!result.html.contains("<style"));
+        }
+
+        let login_wall = RenderedPage {
+            html: static_shell.into(),
+            url: url.clone(),
+        };
+        let initial = article(static_shell, &url).unwrap();
+        assert_eq!(
+            rendered_fallback(initial, Some(&login_wall))
+                .err()
+                .as_deref(),
+            Some(X_ARTICLE_UNAVAILABLE)
+        );
+
+        let status_login_wall = RenderedPage {
+            html: static_shell.into(),
+            url: status.clone(),
+        };
+        let initial = article(static_shell, &status).unwrap();
+        let result = rendered_fallback(initial, Some(&status_login_wall)).unwrap();
+        assert_eq!(result.extraction_method, "empty");
+        assert!(result.html.is_empty());
+        assert!(!result.text.contains("Log in"));
     }
 
     #[test]
@@ -984,7 +599,9 @@ mod tests {
             Some("2026-02-03T00:00:00Z")
         );
         assert!(result.text.contains("verified a restore"));
+        assert!(result.text.contains("Backup diagram"));
         assert!(!result.text.contains("Recent entries"));
+        assert!(!result.text.contains("Site editor"));
         let missing_title = article("<article><p>A short article.</p></article>", &base).unwrap();
         assert_eq!(missing_title.metadata.title, "notebook.test");
     }
@@ -1001,30 +618,109 @@ mod tests {
         assert_eq!(result.metadata.authors, ["Ada Kim"]);
         assert_eq!(result.metadata.publisher, "Journal");
         assert_eq!(result.metadata.published_at, None);
-        assert_eq!(result.document.unwrap().blocks[0].kind, "paragraph");
+        assert!(result.html.contains("An actual short article"));
     }
 
     #[test]
-    fn tries_the_next_root_and_rejects_shells() {
+    fn falls_back_to_body_and_stores_empty_articles() {
         let base = Url::parse("https://example.test/article").unwrap();
-        let headings = "<h2>A long navigation heading with several words</h2>".repeat(24);
-        let page = format!(
-            "<main>{headings}</main><article><p>This note contains actual prose.</p></article>"
+        let page = r#"<html><body><nav>Menu</nav><main><h2>Heading</h2>
+            <p>This note contains actual prose.</p></main><footer>Foot</footer></body></html>"#;
+        let result = article(page, &base).unwrap();
+        assert_eq!(result.extraction_method, "body");
+        assert!(result.text.contains("This note contains actual prose."));
+        assert!(!result.html.contains("Menu"));
+        assert!(!result.html.contains("Foot"));
+        assert!(result.html.contains("data-text-block=\"b"));
+
+        let empty = article("<html><body> </body></html>", &base).unwrap();
+        assert_eq!(empty.extraction_method, "empty");
+        assert_eq!(empty.html, "");
+        assert_eq!(empty.text, "");
+    }
+
+    #[test]
+    fn rendered_fallback_prefers_rendered_readability_and_body_before_raw_body() {
+        let base = Url::parse("https://example.test/app").unwrap();
+        let raw =
+            "<html><head><title>Raw shell</title></head><body><p>Static shell.</p></body></html>";
+        assert_eq!(article(raw, &base).unwrap().extraction_method, "body");
+
+        let prose = "This rendered article contains enough prose to satisfy the readable content threshold. ".repeat(4);
+        let rendered = format!(
+            "<html><head><title>Rendered title</title></head><body><article><h1>Rendered title</h1><p>{prose}</p></article></body></html>"
         );
-        let result = article(&page, &base).unwrap();
-        assert_eq!(result.text, "This note contains actual prose.");
-        for page in [
-            "<article><h1>A title without a body</h1></article>",
-            "<article><p>Loading…</p></article>",
-            "<main><p>A short generic page.</p></main>",
-            "<article><p><a href='/'>Only a navigation link</a></p></article>",
-            "<main><div hidden><p>A hidden article.</p></div><p>Please wait.</p></main>",
-        ] {
-            assert_eq!(
-                article(page, &base).err().as_deref(),
-                Some("Could not find readable article content")
-            );
-        }
+        let page = RenderedPage {
+            html: rendered,
+            url: Url::parse("https://example.test/app/final").unwrap(),
+        };
+        let result = rendered_fallback(article(raw, &base).unwrap(), Some(&page)).unwrap();
+        assert_eq!(result.extraction_method, "rendered");
+        assert!(result.text.contains("rendered article"));
+        assert_eq!(result.metadata.title, "Rendered title");
+
+        let short = RenderedPage {
+            html: "<html><head><title>Short rendered</title></head><body><p>Short rendered passage.</p></body></html>".into(),
+            url: base.clone(),
+        };
+        let result = rendered_fallback(article(raw, &base).unwrap(), Some(&short)).unwrap();
+        assert_eq!(result.extraction_method, "rendered");
+        assert!(result.text.contains("Short rendered passage."));
+        assert_eq!(result.metadata.title, "Short rendered");
+    }
+
+    #[test]
+    fn rendered_fallback_keeps_raw_body_or_empty_when_rendering_yields_nothing() {
+        let base = Url::parse("https://example.test/app").unwrap();
+        let raw = "<html><head><title>Raw shell</title></head><body><p>Raw fallback text.</p></body></html>";
+        let result = rendered_fallback(article(raw, &base).unwrap(), None).unwrap();
+        assert_eq!(result.extraction_method, "body");
+        assert!(result.text.contains("Raw fallback text."));
+
+        let empty_page = RenderedPage {
+            html: "<html><body> </body></html>".into(),
+            url: base.clone(),
+        };
+        let result = rendered_fallback(article(raw, &base).unwrap(), Some(&empty_page)).unwrap();
+        assert_eq!(result.extraction_method, "body");
+        assert!(result.text.contains("Raw fallback text."));
+        assert_eq!(result.metadata.title, "Raw shell");
+
+        let empty = article("<html><body> </body></html>", &base).unwrap();
+        assert_eq!(empty.extraction_method, "empty");
+        let result = rendered_fallback(empty, Some(&empty_page)).unwrap();
+        assert_eq!(result.extraction_method, "empty");
+        assert_eq!(result.html, "");
+    }
+
+    #[test]
+    fn rendered_fallback_leaves_useful_static_extraction_untouched() {
+        let base = Url::parse("https://example.test/app").unwrap();
+        let prose =
+            "Static article content that is long enough for readability to keep it. ".repeat(4);
+        let raw = format!("<html><body><article><p>{prose}</p></article></body></html>");
+        let initial = article(&raw, &base).unwrap();
+        assert_eq!(initial.extraction_method, "readability");
+        assert!(!initial.needs_rendered_fallback());
+        let page = RenderedPage {
+            html: "<html><body><p>Replacement rendered text.</p></body></html>".into(),
+            url: base.clone(),
+        };
+        let result = rendered_fallback(initial, Some(&page)).unwrap();
+        assert_eq!(result.extraction_method, "readability");
+        assert!(result.text.contains("Static article content"));
+        assert!(!result.text.contains("Replacement rendered text"));
+
+        let body_prose =
+            "A static body fallback with enough text to count as useful content. ".repeat(4);
+        let raw = format!("<html><body><header><p>{body_prose}</p></header></body></html>");
+        let initial = article(&raw, &base).unwrap();
+        assert_eq!(initial.extraction_method, "body");
+        assert!(!initial.needs_rendered_fallback());
+        let result = rendered_fallback(initial, Some(&page)).unwrap();
+        assert_eq!(result.extraction_method, "body");
+        assert!(result.text.contains("static body fallback"));
+        assert!(!result.text.contains("Replacement rendered text"));
     }
 
     #[test]
@@ -1034,19 +730,17 @@ mod tests {
             &Url::parse("https://example.test/essays/one").unwrap(),
         )
         .unwrap();
-        let document = result.document.unwrap();
-        assert!(document.valid());
-        assert!(!document.blocks.iter().any(|block| block.kind == "table"));
-        assert!(document
-            .blocks
-            .iter()
-            .any(|block| block.kind == "paragraph"));
+        assert!(!result.html.is_empty());
+        assert!(result.text.contains("Choose a problem"));
         assert!(!result.html.contains("border="));
-        let encoded = serde_json::to_string(&document).unwrap();
+        assert!(!result.html.contains("width="));
+        assert!(!result.html.contains("pixel.gif"));
+        assert!(result.html.contains("<p"));
         assert_eq!(
-            Document::from_json(&encoded).unwrap().plain_text(),
-            result.text
+            result.metadata.description,
+            "Choose a problem worth working on."
         );
+        assert_eq!(result.metadata.title, "How to Do Great Work");
     }
 
     #[test]
@@ -1070,21 +764,91 @@ mod tests {
             result.metadata.canonical_url,
             "https://example.test/article"
         );
-        let blocks = &result.document.unwrap().blocks;
-        assert_eq!(
-            blocks
-                .iter()
-                .map(|block| block.kind.as_str())
-                .collect::<Vec<_>>(),
-            ["paragraph", "heading", "code", "image", "list", "table"]
-        );
-        assert_eq!(blocks[0].inlines[1].href, "https://example.test/snapshots");
-        assert_eq!(blocks[2].text, "let x = 1;\nlet y = 2;");
-        assert_eq!(blocks[2].language, "rust");
-        assert_eq!(blocks[3].text, "A figure.");
-        assert_eq!(blocks[5].children[0].children[0].col_span, Some(2));
-        assert!(!result.html.contains("subscribe"));
+        assert_eq!(result.extraction_method, "readability");
+        assert!(result
+            .html
+            .contains(r#"href="https://example.test/snapshots""#));
+        assert!(result
+            .html
+            .contains(r#"src="https://example.test/essays/figure.png""#));
+        assert!(result.html.contains(r#"class="language-rust""#));
+        assert!(result.html.contains("let x = 1;\nlet y = 2;"));
+        assert!(result.html.contains("A figure."));
+        assert!(result.html.contains("Nested"));
+        assert!(result.html.contains("colspan=\"2\""));
         assert!(!result.html.contains("pixel.gif"));
-        assert!(article("<main>Loading...</main>", &base).is_err());
+        assert!(!result.html.contains("Please subscribe"));
+        assert!(!result.html.contains("width="));
+        assert!(!result.html.contains("border="));
+        assert!(result.text.contains("First"));
+    }
+
+    #[test]
+    fn validates_content_types_and_decodes_declared_and_meta_charsets() {
+        assert_eq!(
+            validate_content_type("text/html; charset=utf-8").unwrap(),
+            "text/html"
+        );
+        assert_eq!(
+            validate_content_type("application/xhtml+xml").unwrap(),
+            "application/xhtml+xml"
+        );
+        assert!(validate_content_type("application/pdf").is_err());
+        assert!(validate_content_type("").is_err());
+
+        let latin1 = b"<html><body><p>Caf\xE9</p></body></html>";
+        let decoded = decode_html(latin1, Some("ISO-8859-1"));
+        assert!(decoded.contains("Café"));
+        let meta = b"<meta charset=windows-1252><p>\x93Hello\x94</p>";
+        let decoded = decode_html(meta, None);
+        assert!(decoded.contains("“Hello”"));
+        let utf8 = b"\xEF\xBB\xBF<p>Snowman \xE2\x98\x83</p>";
+        let decoded = decode_html(utf8, Some("windows-1252"));
+        assert!(decoded.starts_with("<p>Snowman"));
+        assert!(decoded.contains('☃'));
+        assert_eq!(
+            content_type_charset("text/html; charset=\"ISO-8859-1\""),
+            Some("ISO-8859-1")
+        );
+    }
+
+    #[test]
+    fn rendered_http_fallback_accepts_articles_and_rejects_challenge_pages() {
+        let url = Url::parse("https://example.test/blocked-article").unwrap();
+        let prose = "Rendered article content that passes the readable threshold. ".repeat(5);
+        let article_page = RenderedPage {
+            html: format!(
+                "<html><head><title>Rendered title</title></head><body><article><h1>Rendered title</h1><p>{prose}</p></article></body></html>"
+            ),
+            url: url.clone(),
+        };
+        let extracted = rendered_article(&article_page).unwrap();
+        assert_eq!(extracted.extraction_method, "rendered");
+        assert_eq!(extracted.metadata.title, "Rendered title");
+        assert!(extracted.text.contains("Rendered article content"));
+
+        let challenge = RenderedPage {
+            html: "<html><head><title>Just a moment...</title></head><body><p>Enable JavaScript and cookies to continue.</p></body></html>".into(),
+            url,
+        };
+        assert!(rendered_article(&challenge).is_none());
+    }
+
+    #[test]
+    fn http_failures_identify_renderable_statuses() {
+        let url = Url::parse("https://example.test/article").unwrap();
+        for status in [StatusCode::FORBIDDEN, StatusCode::TOO_MANY_REQUESTS] {
+            let error = FetchError::status(status, url.clone());
+            assert!(error.allows_rendered_fallback());
+            assert_eq!(error.url(), Some(&url));
+            assert_eq!(
+                String::from(error),
+                format!("Unexpected HTTP status: {status}")
+            );
+        }
+        let not_found = FetchError::status(StatusCode::NOT_FOUND, url.clone());
+        assert!(!not_found.allows_rendered_fallback());
+        assert_eq!(not_found.url(), Some(&url));
+        assert!(!FetchError::other("Fetch article: failed").allows_rendered_fallback());
     }
 }

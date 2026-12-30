@@ -18,7 +18,6 @@ CREATE TABLE articles (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     fetched_at TEXT NOT NULL,
-    document_json TEXT,
     archived_at TEXT
 );
 
@@ -60,13 +59,14 @@ CREATE TABLE article_tags (
 CREATE TABLE article_highlights (
     id TEXT PRIMARY KEY NOT NULL,
     article_id TEXT NOT NULL REFERENCES articles (id) ON DELETE CASCADE,
-    start_block_id TEXT NOT NULL,
-    start_offset_utf16 INTEGER NOT NULL CHECK (start_offset_utf16 >= 0),
-    end_block_id TEXT NOT NULL,
-    end_offset_utf16 INTEGER NOT NULL CHECK (end_offset_utf16 >= 0),
+    start_offset INTEGER NOT NULL CHECK (start_offset >= 0),
+    end_offset INTEGER NOT NULL CHECK (end_offset > start_offset),
+    exact TEXT NOT NULL,
+    prefix TEXT NOT NULL,
+    suffix TEXT NOT NULL,
     selected_text TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    UNIQUE (article_id, start_block_id, start_offset_utf16, end_block_id, end_offset_utf16)
+    UNIQUE (article_id, start_offset, end_offset)
 );
 
 CREATE TABLE article_progress (

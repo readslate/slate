@@ -1,8 +1,7 @@
-mod document;
 mod extract;
 mod library;
 
-use library::highlights::{Endpoint, Highlight};
+use library::highlights::Highlight;
 use library::{Article, ArticleListItem, Library, ReadingProgress, SearchResult};
 use std::sync::Mutex;
 use tauri::{Manager, State};
@@ -35,11 +34,14 @@ async fn list_highlights(
 #[tauri::command]
 async fn create_highlight(
     article_id: String,
-    start: Endpoint,
-    end: Endpoint,
+    start_offset: u32,
+    end_offset: u32,
+    exact: String,
     state: State<'_, AppState>,
 ) -> Result<Highlight, String> {
-    state.with_library(|library| library.create_highlight(&article_id, start, end))
+    state.with_library(|library| {
+        library.create_highlight(&article_id, start_offset, end_offset, &exact)
+    })
 }
 
 #[tauri::command]
@@ -109,22 +111,54 @@ async fn get_article(id: String, state: State<'_, AppState>) -> Result<Article, 
 }
 
 #[tauri::command]
-async fn save_article(url: String, state: State<'_, AppState>) -> Result<Article, String> {
+async fn save_article(
+    app: tauri::AppHandle,
+    url: String,
+    state: State<'_, AppState>,
+) -> Result<Article, String> {
     let url = url.trim();
     let parsed = url
         .split_once("://")
         .and_then(|(_, authority)| (!authority.starts_with('/')).then_some(()))
         .and_then(|()| Url::parse(url).ok())
-        .filter(|parsed| document::safe_url(parsed, false))
+        .filter(|parsed| extract::safe_url(parsed, false))
         .ok_or("Enter a full URL starting with http:// or https://")?;
     if state.with_library(|library| library.contains(url).map_err(library::sql_error))? {
         return Err("Article already saved".into());
     }
-    let (body, final_url) = extract::fetch(&state.client, parsed).await?;
+    let (body, final_url) = match extract::fetch(&state.client, parsed).await {
+        Ok(fetched) => fetched,
+        Err(error) => {
+            #[cfg(desktop)]
+            if error.allows_rendered_fallback() {
+                if let Some(rendered_url) = error.url() {
+                    if let Some(page) = extract::render::page(&app, rendered_url.clone()).await {
+                        if let Some(extracted) = extract::rendered_article(&page) {
+                            return state.with_library(|library| library.save(url, extracted));
+                        }
+                    }
+                }
+            }
+            return Err(error.into());
+        }
+    };
+    let extraction_url = final_url.clone();
     let extracted =
-        tauri::async_runtime::spawn_blocking(move || extract::article(&body, &final_url))
+        tauri::async_runtime::spawn_blocking(move || extract::article(&body, &extraction_url))
             .await
             .map_err(|error| format!("Extract article: {error}"))??;
+    #[cfg(desktop)]
+    let rendered = if extracted.needs_rendered_fallback() {
+        extract::render::page(&app, final_url).await
+    } else {
+        None
+    };
+    #[cfg(not(desktop))]
+    let rendered: Option<extract::RenderedPage> = {
+        let _ = (&app, final_url);
+        None
+    };
+    let extracted = extract::rendered_fallback(extracted, rendered.as_ref())?;
     state.with_library(|library| library.save(url, extracted))
 }
 
@@ -132,7 +166,7 @@ async fn save_article(url: String, state: State<'_, AppState>) -> Result<Article
 fn open_article_link(app: tauri::AppHandle, url: String) -> Result<(), String> {
     let parsed = Url::parse(&url)
         .ok()
-        .filter(|url| document::safe_url(url, true))
+        .filter(|url| extract::safe_url(url, true))
         .ok_or("Unsupported link")?;
     app.opener()
         .open_url(parsed.as_str(), None::<&str>)
@@ -152,13 +186,12 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            let path = if cfg!(mobile) {
-                app.path().app_data_dir()?.join("slate.db")
-            } else if let Some(path) = std::env::var_os("SLATE_DB_PATH") {
-                path.into()
-            } else {
-                app.path().config_dir()?.join("slate").join("slate.db")
-            };
+            let mut path = app.path().app_data_dir()?.join("slate.db");
+            if !cfg!(mobile) {
+                if let Some(override_path) = std::env::var_os("SLATE_DB_PATH") {
+                    path = override_path.into();
+                }
+            }
             app.manage(AppState {
                 client: extract::client()?,
                 library: Mutex::new(Library::open(&path)?),
