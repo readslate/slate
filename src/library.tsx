@@ -4,9 +4,10 @@ import { DeleteArticleDialog } from "@/components/delete-article-dialog";
 import type { ActionArticle, ArticleActionHandlers } from "@/components/article-actions";
 import { LibraryItem } from "@/components/library-item";
 import { AddArticleDialog } from "@/components/add-article-dialog";
+import { ArticleDetailsDialog } from "@/components/article-details-dialog";
 import { Icon } from "@/components/icons";
 import { Sidebar } from "@/components/sidebar";
-import { appApi, errorMessage, type ArticleListItem } from "@/lib/api";
+import { appApi, errorMessage, type ArticleDTO, type ArticleListItem } from "@/lib/api";
 import { useArticleSearch } from "@/lib/use-article-search";
 import { changeFullscreen } from "@/lib/fullscreen";
 import { Outlet, useMatch, useNavigate } from "react-router-dom";
@@ -57,6 +58,8 @@ export default function Workspace() {
   const pending = useRef(false);
   const [deleteTarget, setDeleteTarget] = useState<ActionArticle & { trigger: HTMLElement }>();
   const [deleteError, setDeleteError] = useState("");
+  const [detailsTarget, setDetailsTarget] = useState<ActionArticle & { trigger: HTMLElement }>();
+  const [articleUpdate, setArticleUpdate] = useState<{ article: ArticleDTO; revision: number }>();
   const returnFocus = useRef<HTMLElement>(null);
   const [focusAfterAction, setFocusAfterAction] = useState<{ home: string; index: number }>();
   const library = useRef<HTMLElement>(null);
@@ -67,6 +70,7 @@ export default function Workspace() {
   const themeButton = useRef<HTMLButtonElement>(null);
   const lastArticle = useRef<string | undefined>(undefined);
   const restoreRow = useRef<string | undefined>(undefined);
+  const initialListFocus = useRef(false);
   const currentView = useRef({ articleId, archived, home, articles });
   const windowShortcutPending = useRef(false);
 
@@ -119,10 +123,31 @@ export default function Workspace() {
   }, [searchOpen, articleId]);
 
   useLayoutEffect(() => {
-    if (addOpen || deleteTarget || helpOpen || !returnFocus.current) return;
+    if (addOpen || deleteTarget || detailsTarget || helpOpen || !returnFocus.current) return;
     returnFocus.current.focus({ preventScroll: true });
     returnFocus.current = null;
-  }, [addOpen, deleteTarget, helpOpen]);
+  }, [addOpen, deleteTarget, detailsTarget, helpOpen]);
+
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (
+      initialListFocus.current ||
+      !articles ||
+      articleId ||
+      searchOpen ||
+      addOpen ||
+      deleteTarget ||
+      detailsTarget ||
+      helpOpen ||
+      (active !== document.body && active !== library.current?.querySelector("h1"))
+    )
+      return;
+    const first = library.current?.querySelector<HTMLAnchorElement>("[data-article-id]");
+    if (!first) return;
+    initialListFocus.current = true;
+    first.focus({ preventScroll: true });
+    first.scrollIntoView({ block: "nearest" });
+  }, [articles, articleId, searchOpen, addOpen, deleteTarget, detailsTarget, helpOpen]);
 
   useLayoutEffect(() => {
     if (!focusAfterAction) return;
@@ -176,12 +201,32 @@ export default function Workspace() {
     setDeleteTarget({ ...article, trigger });
   }
 
+  function openDetails(article: ActionArticle, trigger: HTMLElement) {
+    setDetailsTarget({ ...article, trigger });
+  }
+
+  function closeDetails() {
+    if (!detailsTarget) return;
+    returnFocus.current = detailsTarget.trigger;
+    setDetailsTarget(undefined);
+  }
+
+  function articleUpdated(updated: ArticleDTO) {
+    void load(currentView.current.archived);
+    search.refresh();
+    setArticleUpdate((current) => ({
+      article: updated,
+      revision: (current?.revision ?? 0) + 1,
+    }));
+  }
+
   function articleActions(isArchived: boolean): ArticleActionHandlers {
     return {
       archived: isArchived,
       busy,
       moveArticle: (id) => updateArticle(id, () => appApi.setArticleArchived(id, !isArchived)),
       confirmDelete,
+      openDetails,
     };
   }
 
@@ -194,6 +239,7 @@ export default function Workspace() {
         event.defaultPrevented ||
         event.isComposing ||
         deleteTarget ||
+        detailsTarget ||
         helpOpen ||
         document.querySelector(":popover-open")
       )
@@ -282,6 +328,8 @@ export default function Workspace() {
       const inList = library.current?.contains(active);
       const inReader = reader.current?.contains(active);
       const row = active.closest<HTMLAnchorElement>("[data-article-id]");
+      const entry =
+        row?.closest<HTMLLIElement>("li") ?? active.closest<HTMLLIElement>(".library-entry");
       if ((key === "[" || key === "]") && !event.shiftKey) {
         const sidebar = key === "[" ? "contents" : "highlights";
         const toggle = reader.current?.querySelector<HTMLButtonElement>(
@@ -295,17 +343,22 @@ export default function Workspace() {
       }
       if (window.getSelection()?.isCollapsed === false) return;
 
-      if ((key === "j" || key === "k") && !articleId && library.current) {
+      if (
+        (key === "j" || key === "k" || key === "ArrowDown" || key === "ArrowUp") &&
+        !articleId &&
+        library.current
+      ) {
         const rows = Array.from(
           library.current.querySelectorAll<HTMLAnchorElement>("[data-article-id]"),
         );
+        const forward = key === "j" || key === "ArrowDown";
         const current = row ? rows.indexOf(row) : -1;
         const index =
           current < 0
-            ? key === "j"
+            ? forward
               ? 0
               : rows.length - 1
-            : Math.max(0, Math.min(rows.length - 1, current + (key === "j" ? 1 : -1)));
+            : Math.max(0, Math.min(rows.length - 1, current + (forward ? 1 : -1)));
         const next = rows[index];
         if (!next) return;
         event.preventDefault();
@@ -318,6 +371,25 @@ export default function Workspace() {
       if (key === "/") {
         event.preventDefault();
         openSearch();
+      } else if (key === "." && (inList || inReader)) {
+        const trigger = inReader
+          ? reader.current?.querySelector<HTMLButtonElement>(".reader-tools [data-action-article]")
+          : entry?.querySelector<HTMLButtonElement>("[data-action-article]");
+        if (!trigger) return;
+        event.preventDefault();
+        trigger.focus({ preventScroll: true });
+        trigger.click();
+      } else if (key === "i" && (inList || inReader)) {
+        const trigger = inReader
+          ? reader.current?.querySelector<HTMLButtonElement>(".reader-tools [data-action-article]")
+          : entry?.querySelector<HTMLButtonElement>("[data-action-article]");
+        const id = inReader
+          ? articleId
+          : (row?.dataset.articleId ??
+            entry?.querySelector<HTMLAnchorElement>("[data-article-id]")?.dataset.articleId);
+        if (!trigger || !id) return;
+        event.preventDefault();
+        openDetails({ id, title: trigger.dataset.articleTitle ?? "Untitled" }, trigger);
       } else if (key === "Enter" && inList && row?.dataset.articleId) {
         event.preventDefault();
         row.click();
@@ -326,7 +398,7 @@ export default function Workspace() {
         returnFocus.current = active;
         setHelpOpen(true);
       } else if ((key === "e" || key === "#") && !pending.current) {
-        const scope = inReader ? reader.current : inList ? row?.closest("li") : null;
+        const scope = inReader ? reader.current : inList ? entry : null;
         const target = scope?.querySelector<HTMLElement>("[data-action-article]");
         const id = target?.dataset.actionArticle;
         if (!target || !id) return;
@@ -474,6 +546,7 @@ export default function Workspace() {
           <Outlet
             context={{
               actions,
+              articleUpdate,
               controls: (
                 <>
                   <button
@@ -516,6 +589,13 @@ export default function Workspace() {
             void load(currentView.current.archived);
             search.refresh();
           }}
+        />
+      )}
+      {detailsTarget && (
+        <ArticleDetailsDialog
+          articleId={detailsTarget.id}
+          onClose={closeDetails}
+          onUpdated={articleUpdated}
         />
       )}
     </div>

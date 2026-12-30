@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   ArticleDTO,
   ArticleListItem,
+  ArticleMetadataInput,
   ArticleSearchResult,
   Highlight,
   ReadingProgress,
@@ -30,4 +31,8 @@ export const appApi = {
   saveReadingProgress: (articleId: string, progress: ReadingProgress) =>
     invoke<void>("save_reading_progress", { articleId, progress }),
   getArticle: (id: string) => invoke<ArticleDTO>("get_article", { id }),
+  updateArticleMetadata: (articleId: string, details: ArticleMetadataInput) =>
+    invoke<ArticleDTO>("update_article_metadata", { articleId, details }),
+  resetArticleMetadata: (articleId: string) =>
+    invoke<ArticleDTO>("reset_article_metadata", { articleId }),
 };

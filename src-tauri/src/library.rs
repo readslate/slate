@@ -3,7 +3,7 @@ use crate::extract::{
     metadata::{author_name, description_text, hostname, normalize, usable},
     Extracted,
 };
-use chrono::Utc;
+use chrono::{NaiveDate, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 use rusqlite_migration::{Migrations, M};
 use scraper::{Html, Selector};
@@ -28,7 +28,7 @@ pub struct ArticleListItem {
     reading_time: i64,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Article {
     id: String,
@@ -50,6 +50,17 @@ pub struct Article {
     created_at: String,
     archived: bool,
     progress: Option<ReadingProgress>,
+    has_metadata_edits: bool,
+    highlight_count: i64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArticleMetadataInput {
+    pub title: String,
+    pub author: String,
+    pub site_name: String,
+    pub published_at: String,
 }
 
 #[derive(Serialize)]
@@ -79,6 +90,9 @@ const TAGS: &str = "(SELECT json_group_array(name) FROM (
     SELECT t.name FROM article_tags at JOIN tags t ON t.id = at.tag_id
     WHERE at.article_id = a.id ORDER BY t.name
 ))";
+const LIST_COLUMNS: &str = "a.id, a.title, a.description, a.url, a.created_at,
+    a.reading_time_seconds, a.content_html, a.content_text, a.edited_title,
+    a.edited_site_name, p.name";
 
 impl Library {
     pub fn open(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
@@ -98,12 +112,13 @@ impl Library {
     }
 
     pub fn list(&self, archived: bool) -> rusqlite::Result<Vec<ArticleListItem>> {
-        let mut statement = self.db.prepare(
-            "SELECT id, title, description, url, created_at, reading_time_seconds, content_html, content_text
-             FROM articles WHERE (archived_at IS NOT NULL) = ?1
-             ORDER BY COALESCE(archived_at, created_at) DESC, id DESC",
-        )?;
-        let rows = statement.query_map([archived], |row| list_item(row, 6, 7))?;
+        let mut statement = self.db.prepare(&format!(
+            "SELECT {LIST_COLUMNS}
+             FROM articles a LEFT JOIN publishers p ON p.id = a.publisher_id
+             WHERE (a.archived_at IS NOT NULL) = ?1
+             ORDER BY COALESCE(a.archived_at, a.created_at) DESC, a.id DESC"
+        ))?;
+        let rows = statement.query_map([archived], list_item)?;
         rows.collect()
     }
 
@@ -112,35 +127,46 @@ impl Library {
         if query.is_empty() {
             return Ok(Vec::new());
         }
-        let mut statement = self.db.prepare(
-            "SELECT a.id, a.title, a.description, a.url, a.created_at, a.reading_time_seconds,
-                    a.archived_at IS NOT NULL, p.name, a.content_text, a.content_html
+        let mut statement = self.db.prepare(&format!(
+            "SELECT {LIST_COLUMNS}, a.archived_at IS NOT NULL, a.edited_author, {AUTHORS}
              FROM articles a LEFT JOIN publishers p ON p.id = a.publisher_id
-             ORDER BY a.created_at DESC, a.id DESC",
-        )?;
+             ORDER BY a.created_at DESC, a.id DESC"
+        ))?;
         let mut rows = statement.query([])?;
         let mut metadata_matches = Vec::new();
         let mut body_matches = Vec::new();
         while let Some(row) = rows.next()? {
-            let title: &str = row.get_ref(1)?.as_str()?;
-            let url: &str = row.get_ref(3)?.as_str()?;
-            let publisher: Option<String> = row.get(7)?;
-            let matches_metadata = search_text(title).contains(&query)
-                || publisher.is_some_and(|name| search_text(&name).contains(&query))
-                || url::Url::parse(url).ok().is_some_and(|url| {
-                    url.host_str()
-                        .is_some_and(|host| search_text(host).contains(&query))
-                });
+            let url: String = row.get(3)?;
+            let host = source_host(&url);
+            let title = effective_title(
+                &text(row, 1)?,
+                row.get::<_, Option<String>>(8)?.as_deref(),
+                &host,
+            );
+            let publisher = text(row, 10)?;
+            let site = effective_site(
+                row.get::<_, Option<String>>(9)?.as_deref(),
+                &publisher,
+                &host,
+            );
+            let author = effective_author(
+                names(row, 13)?,
+                row.get::<_, Option<String>>(12)?.as_deref(),
+            );
+            let matches_metadata = search_text(&title).contains(&query)
+                || search_text(&site).contains(&query)
+                || search_text(&author).contains(&query)
+                || search_text(&host).contains(&query);
             let matches = if matches_metadata {
                 &mut metadata_matches
-            } else if search_text(row.get_ref(8)?.as_str()?).contains(&query) {
+            } else if search_text(row.get_ref(7)?.as_str()?).contains(&query) {
                 &mut body_matches
             } else {
                 continue;
             };
             matches.push(SearchResult {
-                article: list_item(row, 9, 8)?,
-                archived: row.get(6)?,
+                article: list_item(row)?,
+                archived: row.get(11)?,
             });
         }
         metadata_matches.extend(body_matches);
@@ -148,29 +174,180 @@ impl Library {
     }
 
     pub fn get(&self, id: &str) -> rusqlite::Result<Option<Article>> {
-        self.db.query_row(&format!("SELECT a.id, a.url, a.canonical_url, a.title, a.description, p.name,
+        self.db
+            .query_row(
+                &format!(
+                    "SELECT a.id, a.url, a.canonical_url, a.title, a.description, p.name,
             {AUTHORS}, {TAGS}, a.published_at, a.modified_at, a.content_html, a.word_count,
             a.reading_time_seconds, a.status, a.language, a.created_at, a.archived_at IS NOT NULL,
-            progress.article_id, progress.block_id, progress.block_fraction, progress.fraction FROM articles a
+            progress.article_id, progress.block_id, progress.block_fraction, progress.fraction,
+            a.edited_title, a.edited_author, a.edited_site_name, a.edited_published_at,
+            (SELECT COUNT(*) FROM article_highlights h WHERE h.article_id = a.id)
+            FROM articles a
             LEFT JOIN article_progress progress ON progress.article_id = a.id
-            LEFT JOIN publishers p ON p.id = a.publisher_id WHERE a.id = ?1"), [id], |row| {
-            let url: String = row.get(1)?;
-            let site = source_host(&url);
-            let title = display_title(&text(row, 3)?, &site);
-            let description = description_text(&text(row, 4)?, &title).unwrap_or_default();
-            let publisher = normalize(&text(row, 5)?);
-            Ok(Article {
-                id: row.get(0)?, url, canonical_url: text(row, 2)?, title,
-                description, publisher: if usable(&publisher) { publisher } else { String::new() }, site,
-                authors: names(row, 6)?.into_iter().filter_map(author_name).collect(), tags: names(row, 7)?,
-                published_at: row.get(8)?, modified_at: row.get(9)?, content_html: row.get(10)?,
-                word_count: row.get(11)?, reading_time_seconds: row.get(12)?, status: row.get(13)?,
-                language: text(row, 14)?, created_at: row.get(15)?, archived: row.get(16)?,
-                progress: if row.get::<_, Option<String>>(17)?.is_some() {
-                    Some(ReadingProgress { block_id: row.get(18)?, block_fraction: row.get(19)?, fraction: row.get(20)? })
-                } else { None },
-            })
-        }).optional()
+            LEFT JOIN publishers p ON p.id = a.publisher_id WHERE a.id = ?1"
+                ),
+                [id],
+                |row| {
+                    let url: String = row.get(1)?;
+                    let host = source_host(&url);
+                    let raw_title = text(row, 3)?;
+                    let publisher = normalize(&text(row, 5)?);
+                    let parsed_authors = names(row, 6)?
+                        .into_iter()
+                        .filter_map(author_name)
+                        .collect::<Vec<_>>();
+                    let edited_title: Option<String> = row.get(21)?;
+                    let edited_author: Option<String> = row.get(22)?;
+                    let edited_site: Option<String> = row.get(23)?;
+                    let edited_date: Option<String> = row.get(24)?;
+                    let title = effective_title(&raw_title, edited_title.as_deref(), &host);
+                    let description = description_text(&text(row, 4)?, &title).unwrap_or_default();
+                    let has_metadata_edits = edited_title.is_some()
+                        || edited_author.is_some()
+                        || edited_site.is_some()
+                        || edited_date.is_some();
+                    Ok(Article {
+                        id: row.get(0)?,
+                        url,
+                        canonical_url: text(row, 2)?,
+                        title,
+                        description,
+                        publisher: if usable(&publisher) {
+                            publisher
+                        } else {
+                            String::new()
+                        },
+                        site: effective_site(edited_site.as_deref(), &text(row, 5)?, &host),
+                        authors: effective_authors(parsed_authors, edited_author.as_deref()),
+                        tags: names(row, 7)?,
+                        published_at: effective_date(edited_date, row.get(8)?),
+                        modified_at: row.get(9)?,
+                        content_html: row.get(10)?,
+                        word_count: row.get(11)?,
+                        reading_time_seconds: row.get(12)?,
+                        status: row.get(13)?,
+                        language: text(row, 14)?,
+                        created_at: row.get(15)?,
+                        archived: row.get(16)?,
+                        progress: if row.get::<_, Option<String>>(17)?.is_some() {
+                            Some(ReadingProgress {
+                                block_id: row.get(18)?,
+                                block_fraction: row.get(19)?,
+                                fraction: row.get(20)?,
+                            })
+                        } else {
+                            None
+                        },
+                        has_metadata_edits,
+                        highlight_count: row.get(25)?,
+                    })
+                },
+            )
+            .optional()
+    }
+
+    pub fn update_metadata(
+        &mut self,
+        id: &str,
+        details: ArticleMetadataInput,
+    ) -> Result<Article, String> {
+        let title = normalize(&details.title);
+        if title.is_empty() {
+            return Err("Title is required".into());
+        }
+        let author = normalize(&details.author);
+        let site_name = normalize(&details.site_name);
+        let published_at = details.published_at.trim().to_owned();
+        if !published_at.is_empty() && NaiveDate::parse_from_str(&published_at, "%Y-%m-%d").is_err()
+        {
+            return Err("Enter a valid published date".into());
+        }
+
+        let transaction = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql_error)?;
+        let parsed = transaction
+            .query_row(
+                &format!(
+                    "SELECT a.title, a.url, p.name, {AUTHORS}, a.published_at
+                     FROM articles a LEFT JOIN publishers p ON p.id = a.publisher_id
+                     WHERE a.id = ?1"
+                ),
+                [id],
+                |row| {
+                    Ok((
+                        text(row, 0)?,
+                        text(row, 1)?,
+                        text(row, 2)?,
+                        names(row, 3)?,
+                        row.get::<_, Option<String>>(4)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(sql_error)?;
+        let Some((raw_title, url, publisher, authors, parsed_published_at)) = parsed else {
+            return Err("Article was not found".into());
+        };
+        let host = source_host(&url);
+        let parsed_title = display_title(&raw_title, &host);
+        let parsed_author = authors
+            .into_iter()
+            .filter_map(author_name)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let parsed_site = parsed_site(&publisher, &host);
+        let parsed_date = parsed_published_at
+            .as_deref()
+            .and_then(|value| value.get(..10))
+            .unwrap_or_default()
+            .to_owned();
+
+        let edited_title = (title != parsed_title).then_some(title);
+        let edited_author = (author != parsed_author).then_some(author);
+        let edited_site_name = (site_name != parsed_site).then_some(site_name);
+        let edited_published_at = (published_at != parsed_date).then_some(published_at);
+        transaction
+            .execute(
+                "UPDATE articles
+                 SET edited_title = ?2, edited_author = ?3, edited_site_name = ?4,
+                     edited_published_at = ?5, updated_at = ?6
+                 WHERE id = ?1",
+                params![
+                    id,
+                    edited_title,
+                    edited_author,
+                    edited_site_name,
+                    edited_published_at,
+                    Utc::now().format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string()
+                ],
+            )
+            .map_err(sql_error)?;
+        transaction.commit().map_err(sql_error)?;
+        self.get(id)
+            .map_err(sql_error)?
+            .ok_or_else(|| "Article was not found".into())
+    }
+
+    pub fn reset_metadata(&self, id: &str) -> Result<Article, String> {
+        let changed = self
+            .db
+            .execute(
+                "UPDATE articles
+                 SET edited_title = NULL, edited_author = NULL, edited_site_name = NULL,
+                     edited_published_at = NULL, updated_at = ?2
+                 WHERE id = ?1",
+                params![id, Utc::now().format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string()],
+            )
+            .map_err(sql_error)?;
+        if changed == 0 {
+            return Err("Article was not found".into());
+        }
+        self.get(id)
+            .map_err(sql_error)?
+            .ok_or_else(|| "Article was not found".into())
     }
 
     pub fn save_progress(
@@ -344,20 +521,67 @@ fn excerpt(value: &str) -> String {
     format!("{boundary}…")
 }
 
-fn list_item(
-    row: &Row<'_>,
-    html_column: usize,
-    text_column: usize,
-) -> rusqlite::Result<ArticleListItem> {
+fn effective_title(parsed: &str, edited: Option<&str>, host: &str) -> String {
+    match edited.map(normalize).filter(|value| !value.is_empty()) {
+        Some(edited) => edited,
+        None => display_title(parsed, host),
+    }
+}
+
+fn parsed_site(publisher: &str, host: &str) -> String {
+    let publisher = normalize(publisher);
+    if usable(&publisher) {
+        publisher
+    } else {
+        host.to_owned()
+    }
+}
+
+fn effective_site(edited: Option<&str>, publisher: &str, host: &str) -> String {
+    match edited {
+        Some(edited) => normalize(edited),
+        None => parsed_site(publisher, host),
+    }
+}
+
+fn effective_authors(parsed: Vec<String>, edited: Option<&str>) -> Vec<String> {
+    match edited.map(normalize) {
+        Some(edited) if edited.is_empty() => Vec::new(),
+        Some(edited) => vec![edited],
+        None => parsed,
+    }
+}
+
+fn effective_author(parsed: Vec<String>, edited: Option<&str>) -> String {
+    match edited {
+        Some(edited) => normalize(edited),
+        None => parsed.join(", "),
+    }
+}
+
+fn effective_date(edited: Option<String>, parsed: Option<String>) -> Option<String> {
+    edited.or(parsed).filter(|value| !value.is_empty())
+}
+
+fn list_item(row: &Row<'_>) -> rusqlite::Result<ArticleListItem> {
     let url: String = row.get(3)?;
-    let site = source_host(&url);
-    let title = display_title(&text(row, 1)?, &site);
+    let host = source_host(&url);
+    let title = effective_title(
+        &text(row, 1)?,
+        row.get::<_, Option<String>>(8)?.as_deref(),
+        &host,
+    );
+    let site = effective_site(
+        row.get::<_, Option<String>>(9)?.as_deref(),
+        &text(row, 10)?,
+        &host,
+    );
     let description = description_text(&text(row, 2)?, &title);
     let excerpt = if let Some(description) = description {
         excerpt(&description)
     } else {
-        let html: &str = row.get_ref(html_column)?.as_str()?;
-        let body: &str = row.get_ref(text_column)?.as_str()?;
+        let html: &str = row.get_ref(6)?.as_str()?;
+        let body: &str = row.get_ref(7)?.as_str()?;
         let paragraph = first_paragraph(html).or_else(|| {
             body.split("\n\n")
                 .find(|part| usable(part) && part.chars().any(char::is_alphabetic))
@@ -574,6 +798,129 @@ mod tests {
     }
 
     #[test]
+    fn edits_metadata_without_changing_parsed_values_and_searches_edits() {
+        let mut library = Library::open(Path::new(":memory:")).unwrap();
+        let source = r#"<title>Original title</title>
+            <meta name="author" content="Ada, Lin">
+            <meta property="og:site_name" content="Journal">
+            <script type="application/ld+json">{"@type":"Article","headline":"Original title","datePublished":"2026-01-01T10:00:00Z"}</script>
+            <article><p>Enough readable text for the saved article body to be parsed by the test.</p></article>"#;
+        let url = Url::parse("https://example.test/article").unwrap();
+        let saved = library
+            .save(url.as_str(), extract::article(source, &url).unwrap())
+            .unwrap();
+        assert_eq!(saved.title, "Original title");
+        assert_eq!(saved.authors, ["Ada", "Lin"]);
+        assert_eq!(saved.site, "Journal");
+        assert!(!saved.has_metadata_edits);
+
+        let updated = library
+            .update_metadata(
+                &saved.id,
+                ArticleMetadataInput {
+                    title: "Corrected title".into(),
+                    author: "Ada Lovelace".into(),
+                    site_name: "Edited Site".into(),
+                    published_at: "2026-02-03".into(),
+                },
+            )
+            .unwrap();
+        assert_eq!(updated.title, "Corrected title");
+        assert_eq!(updated.authors, ["Ada Lovelace"]);
+        assert_eq!(updated.site, "Edited Site");
+        assert_eq!(updated.publisher, "Journal");
+        assert_eq!(updated.published_at.as_deref(), Some("2026-02-03"));
+        assert!(updated.has_metadata_edits);
+
+        let item = library.list(false).unwrap().remove(0);
+        assert_eq!(item.title, "Corrected title");
+        assert_eq!(item.site, "Edited Site");
+        for query in ["corrected", "ada lovelace", "edited site", "example.test"] {
+            assert_eq!(library.search(query).unwrap()[0].article.id, saved.id);
+        }
+        for query in ["original title", "ada, lin", "journal"] {
+            assert!(library.search(query).unwrap().is_empty());
+        }
+        assert_eq!(
+            library.search("readable text").unwrap()[0].article.id,
+            saved.id
+        );
+
+        let cleared = library
+            .update_metadata(
+                &saved.id,
+                ArticleMetadataInput {
+                    title: "Corrected title".into(),
+                    author: String::new(),
+                    site_name: String::new(),
+                    published_at: String::new(),
+                },
+            )
+            .unwrap();
+        assert!(cleared.authors.is_empty());
+        assert_eq!(cleared.site, "");
+        assert_eq!(cleared.published_at, None);
+        assert!(cleared.has_metadata_edits);
+
+        let reset = library.reset_metadata(&saved.id).unwrap();
+        assert_eq!(reset.title, "Original title");
+        assert_eq!(reset.authors, ["Ada", "Lin"]);
+        assert_eq!(reset.site, "Journal");
+        assert!(reset
+            .published_at
+            .as_deref()
+            .is_some_and(|value| value.starts_with("2026-01-01")));
+        assert!(!reset.has_metadata_edits);
+
+        let unchanged = library
+            .update_metadata(
+                &saved.id,
+                ArticleMetadataInput {
+                    title: reset.title.clone(),
+                    author: reset.authors.join(", "),
+                    site_name: reset.site.clone(),
+                    published_at: "2026-01-01".into(),
+                },
+            )
+            .unwrap();
+        assert!(!unchanged.has_metadata_edits);
+        assert_eq!(unchanged.published_at, reset.published_at);
+
+        assert_eq!(
+            library
+                .update_metadata(
+                    &saved.id,
+                    ArticleMetadataInput {
+                        title: "  ".into(),
+                        author: String::new(),
+                        site_name: String::new(),
+                        published_at: String::new(),
+                    },
+                )
+                .unwrap_err(),
+            "Title is required"
+        );
+        assert_eq!(
+            library
+                .update_metadata(
+                    &saved.id,
+                    ArticleMetadataInput {
+                        title: "Valid".into(),
+                        author: String::new(),
+                        site_name: String::new(),
+                        published_at: "2026-13-40".into(),
+                    },
+                )
+                .unwrap_err(),
+            "Enter a valid published date"
+        );
+        assert_eq!(
+            library.reset_metadata("missing").unwrap_err(),
+            "Article was not found"
+        );
+    }
+
+    #[test]
     fn saves_html_and_deduplicates_canonical_urls() {
         let mut library = Library::open(Path::new(":memory:")).unwrap();
         let source = r#"<title>Library test</title><meta name="author" content="Ada, Lin">
@@ -624,6 +971,7 @@ mod tests {
 
         let saved = library.get("old").unwrap().unwrap();
         assert_eq!(saved.content_html, fresh.html);
+        assert_eq!(saved.highlight_count, 0);
         let fragment = Html::parse_fragment(&fresh.html);
         let stream = fragment
             .tree
@@ -641,6 +989,7 @@ mod tests {
             .unwrap();
         let highlights = library.highlights("old").unwrap();
         assert_eq!(highlights.len(), 1);
+        assert_eq!(library.get("old").unwrap().unwrap().highlight_count, 1);
         assert_eq!(
             serde_json::to_value(&highlights[0]).unwrap()["resolved"],
             serde_json::json!(true)

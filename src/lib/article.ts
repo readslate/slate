@@ -33,6 +33,15 @@ export interface ArticleDTO extends Omit<ArticleListItem, "readingTime" | "excer
   wordCount: number;
   readingTimeSeconds: number;
   language: string;
+  hasMetadataEdits: boolean;
+  highlightCount: number;
+}
+
+export interface ArticleMetadataInput {
+  title: string;
+  author: string;
+  siteName: string;
+  publishedAt: string;
 }
 
 export function articlePath(id: string, archived: boolean) {

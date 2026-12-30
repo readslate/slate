@@ -8,9 +8,7 @@ export function ArticleHeader({ article }: { article: ArticleDTO }) {
   const date = publishedDate ?? (savedDate && `Saved ${savedDate}`);
   const readTime = formatReadTime(Math.ceil(article.readingTimeSeconds / 60));
 
-  const meta = [authors, article.publisher || article.site, date, readTime]
-    .filter(Boolean)
-    .join(" · ");
+  const meta = [authors, article.site, date, readTime].filter(Boolean).join(" · ");
 
   const original = article.canonicalUrl || article.url;
 

@@ -34,6 +34,51 @@ const articleHtml = (id) => {
   if (id === "21" || id === "8") return "<p>Legacy text</p>";
   return `<p data-text-block="0">${paragraph}</p>`;
 };
+const originals = new Map(
+  rows.map((row) => [
+    row.id,
+    {
+      title: row.title,
+      authors: row.id === "21" ? ["Ada", "Lin"] : [],
+      site: row.id === "21" ? "Journal" : row.site,
+      publishedAt: row.id === "21" ? "2026-01-01T12:00:00Z" : null,
+    },
+  ]),
+);
+const metadataEdits = new Map();
+const normalizeText = (value) => value.trim().replace(/\s+/g, " ");
+const metadataState = (id) => {
+  const parsed = originals.get(id);
+  const edits = metadataEdits.get(id) ?? {};
+  return {
+    title: edits.title ?? parsed.title,
+    authors: edits.author !== undefined ? (edits.author ? [edits.author] : []) : parsed.authors,
+    site: edits.site !== undefined ? edits.site : parsed.site,
+    publishedAt: edits.date !== undefined ? edits.date || null : parsed.publishedAt,
+    hasMetadataEdits: Object.keys(edits).length > 0,
+  };
+};
+const effectiveRow = (row) => {
+  const metadata = metadataState(row.id);
+  return { ...row, title: metadata.title, site: metadata.site };
+};
+const articleDto = (id) => {
+  const row = rows.find((row) => row.id === id);
+  if (!row || row.id === "24") throw "Article not found";
+  const metadata = metadataState(row.id);
+  return {
+    ...effectiveRow(row),
+    authors: metadata.authors,
+    description: row.id === "21" ? "A source subtitle." : "",
+    publisher: row.id === "21" ? "Journal" : "",
+    publishedAt: metadata.publishedAt,
+    hasMetadataEdits: metadata.hasMetadataEdits,
+    highlightCount: row.id === "21" ? 2 : 0,
+    readingTimeSeconds: 300,
+    progress: savedProgress.get(row.id) ?? null,
+    contentHtml: articleHtml(row.id),
+  };
+};
 let savedHighlight;
 let savedParagraphHighlight;
 let savedLegacyHighlight;
@@ -66,12 +111,24 @@ window.__TAURI_INTERNALS__ = {
         throw "Search failed";
       }
       if (args.query === "phrase" || args.query === "retry")
-        return rows.filter((row) => ["1", "3"].includes(row.id));
-      return [];
+        return rows.filter((row) => ["1", "3"].includes(row.id)).map(effectiveRow);
+      const query = normalizeText(args.query).toLowerCase();
+      return rows
+        .filter((row) => {
+          const metadata = metadataState(row.id);
+          return normalizeText(
+            [metadata.title, metadata.site, metadata.authors.join(", ")].join(" "),
+          )
+            .toLowerCase()
+            .includes(query);
+        })
+        .map(effectiveRow);
     }
     if (cmd === "list_articles") {
       if (listState === "error") throw "Library unavailable";
-      return listState === "empty" ? [] : rows.filter((row) => row.archived === args.archived);
+      return listState === "empty"
+        ? []
+        : rows.filter((row) => row.archived === args.archived).map(effectiveRow);
     }
     if (cmd === "set_article_archived") {
       if (failArchive) {
@@ -178,18 +235,34 @@ window.__TAURI_INTERNALS__ = {
       savedProgress.set(args.articleId, args.progress);
       return;
     }
-    if (cmd === "get_article") {
-      const row = rows.find((row) => row.id === args.id);
-      if (!row || row.id === "24") throw "Article not found";
-      return {
-        ...row,
-        description: row.id === "21" ? "A source subtitle." : "",
-        publisher: row.id === "21" ? "Journal" : "",
-        publishedAt: row.id === "21" ? "2026-01-01T12:00:00Z" : null,
-        readingTimeSeconds: 300,
-        progress: savedProgress.get(row.id) ?? null,
-        contentHtml: articleHtml(row.id),
-      };
+    if (cmd === "get_article") return articleDto(args.id);
+    if (cmd === "update_article_metadata") {
+      const row = rows.find((row) => row.id === args.articleId);
+      const parsed = originals.get(args.articleId);
+      if (!row || row.id === "24" || !parsed) throw "Article not found";
+      const title = normalizeText(args.details.title);
+      if (!title) throw "Title is required";
+      const author = normalizeText(args.details.author);
+      const siteName = normalizeText(args.details.siteName);
+      const publishedAt = args.details.publishedAt.trim();
+      if (publishedAt && !/^\d{4}-\d{2}-\d{2}$/.test(publishedAt))
+        throw "Enter a valid published date";
+      const parsedAuthor = parsed.authors.join(", ");
+      const parsedDate = parsed.publishedAt ? parsed.publishedAt.slice(0, 10) : "";
+      const edits = {};
+      if (title !== parsed.title) edits.title = title;
+      if (author !== parsedAuthor) edits.author = author;
+      if (siteName !== parsed.site) edits.site = siteName;
+      if (publishedAt !== parsedDate) edits.date = publishedAt;
+      if (Object.keys(edits).length) metadataEdits.set(row.id, edits);
+      else metadataEdits.delete(row.id);
+      return articleDto(row.id);
+    }
+    if (cmd === "reset_article_metadata") {
+      if (!rows.some((row) => row.id === args.articleId) || args.articleId === "24")
+        throw "Article not found";
+      metadataEdits.delete(args.articleId);
+      return articleDto(args.articleId);
     }
   },
 };
@@ -283,9 +356,19 @@ window.__TAURI_INTERNALS__ = {
     getComputedStyle(find(".collection-header h1")).fontFamily.includes("Inter"),
     "Collection chrome uses Inter",
   );
-  listState = "empty";
+  listState = "loaded";
   button("Retry").click();
-  await wait(() => button("Add your first article"));
+  await wait(() => document.activeElement === link(0));
+  check(document.activeElement === link(0), "The first library article is focused by default");
+  listState = "empty";
+  rail.querySelector('[aria-label="Archive"]').click();
+  await wait(
+    () =>
+      location.pathname === "/archive" &&
+      find(".library-list").textContent.includes("No archived articles yet."),
+  );
+  libraryLink.click();
+  await wait(() => location.pathname === "/" && button("Add your first article"));
   railAdd.focus();
   addShortcut({ repeat: true });
   check(
@@ -732,9 +815,11 @@ window.__TAURI_INTERNALS__ = {
   await openMenu(readerActions());
   check(back().title === "Back to Library", "Back tooltip names the destination");
   check(
-    [...menu().querySelectorAll("kbd")].map((key) => key.textContent).join(" ") === "e #",
-    "Article menu shows archive and delete keys",
+    [...menu().querySelectorAll("kbd")].map((key) => key.textContent).join(" ") === "e i #",
+    "Article menu shows archive, edit details, and delete keys",
   );
+  window.webkit.messageHandlers.key.postMessage("Down");
+  await wait(() => document.activeElement.querySelector("span")?.textContent === "Edit details");
   window.webkit.messageHandlers.key.postMessage("Down");
   await wait(() => document.activeElement.querySelector("span")?.textContent === "Delete");
   window.webkit.messageHandlers.key.postMessage("Escape");
@@ -756,6 +841,176 @@ window.__TAURI_INTERNALS__ = {
   await wait(() => location.pathname === "/archive" && !link(21));
   libraryLink.click();
   await wait(() => link(21));
+
+  const detailsDialog = () => find('[role="dialog"][aria-label="Article details"]');
+  const detailsInput = (label) =>
+    [...(detailsDialog()?.querySelectorAll("label") ?? [])]
+      .find((item) => item.querySelector("span")?.textContent === label)
+      ?.querySelector("input");
+  const detailFact = (label) =>
+    [...(detailsDialog()?.querySelectorAll("dt") ?? [])].find((item) => item.textContent === label)
+      ?.nextElementSibling?.textContent;
+
+  link(21).focus();
+  press("i");
+  await wait(() => detailsDialog()?.textContent.includes("Article 21"));
+  check(
+    detailFact("Title") === "Article 21" &&
+      detailFact("Author") === "Ada, Lin" &&
+      detailFact("Site name") === "Journal" &&
+      detailFact("Published")?.includes("2026") &&
+      detailFact("Original link") === "https://example.test/21" &&
+      Boolean(detailFact("Saved")) &&
+      detailFact("Reading time") === "5 min" &&
+      detailFact("Highlights") === "2" &&
+      !detailsDialog().querySelector("input"),
+    "Details card shows effective metadata and read-only article facts",
+  );
+  check(
+    button("Close") && button("Edit details") && document.activeElement === button("Edit details"),
+    "Details card presents its read-view actions",
+  );
+  press("e");
+  await frame();
+  check(
+    detailsDialog() && location.pathname === "/" && link(21)?.getAttribute("href") === "/read/21",
+    "Global article shortcuts are disabled while the details card is open",
+  );
+  button("Edit details").click();
+  await wait(() => detailsInput("Title"));
+  check(
+    detailsDialog().querySelectorAll("input").length === 4 &&
+      detailsInput("Title").value === "Article 21" &&
+      detailsInput("Author").value === "Ada, Lin" &&
+      detailsInput("Site name").value === "Journal" &&
+      detailsInput("Published date").value === "2026-01-01" &&
+      document.activeElement === detailsInput("Title") &&
+      !button("Reset to original"),
+    "Edit details exposes only the editable metadata fields",
+  );
+  typeIn(detailsInput("Title"), "Temporary title");
+  press("Escape");
+  await wait(() => !detailsInput("Title") && detailsDialog());
+  check(
+    detailsDialog().textContent.includes("Article 21") &&
+      document.activeElement === button("Edit details"),
+    "Escape cancels metadata editing without closing the card",
+  );
+  press("Escape");
+  await wait(() => !detailsDialog());
+  check(
+    document.activeElement === rowActions(21),
+    "Escape closes the details card and restores focus to its trigger",
+  );
+  press("i");
+  await wait(() => detailsDialog()?.textContent.includes("Article 21"));
+  button("Edit details").click();
+  await wait(() => detailsInput("Title"));
+  typeIn(detailsInput("Title"), "Edited twenty-one");
+  typeIn(detailsInput("Author"), "Grace Hopper");
+  typeIn(detailsInput("Site name"), "Edited Site");
+  typeIn(detailsInput("Published date"), "2024-05-06");
+  press("e");
+  check(
+    detailsInput("Title")?.value === "Edited twenty-one" && location.pathname === "/",
+    "Article shortcuts remain disabled while editing metadata",
+  );
+  button("Save changes").click();
+  await wait(
+    () => !detailsInput("Title") && detailsDialog()?.textContent.includes("Edited twenty-one"),
+  );
+  check(
+    detailFact("Title") === "Edited twenty-one" &&
+      detailFact("Author") === "Grace Hopper" &&
+      detailFact("Site name") === "Edited Site" &&
+      detailFact("Published") === "May 6, 2024" &&
+      detailFact("Original link") === "https://example.test/21" &&
+      !button("Reset to original"),
+    "Saving updates the details card and returns to its read view",
+  );
+  await wait(
+    () =>
+      link(21)?.textContent.includes("Edited twenty-one") &&
+      link(21)?.textContent.includes("Edited Site"),
+  );
+  check(
+    link(21).textContent.includes("Edited twenty-one") &&
+      link(21).textContent.includes("Edited Site"),
+    "Saving refreshes the library list",
+  );
+  button("Close").click();
+  await wait(() => !detailsDialog());
+  check(document.activeElement === rowActions(21), "Close restores focus to the details trigger");
+  const searchField = () => find('input[aria-label="Search saved articles"]');
+  press("/");
+  await wait(() => searchField() && document.activeElement === searchField());
+  typeIn(searchField(), "grace hopper");
+  await wait(() => link(21)?.textContent.includes("Edited twenty-one"));
+  check(link(21).textContent.includes("Edited Site"), "Search uses edited metadata");
+  typeIn(searchField(), "ada, lin");
+  await wait(() => find(".library-list").textContent.includes("No matching articles."));
+  check(!link(21), "Search no longer matches replaced parsed metadata");
+  typeIn(searchField(), "edited site");
+  await wait(() => link(21));
+  check(link(21).textContent.includes("Edited twenty-one"), "Search matches edited site");
+  searchField().focus();
+  press("Escape");
+  await wait(() => !searchField());
+  link(21).click();
+  await wait(() => find(".reader-page header")?.textContent.includes("Edited twenty-one"));
+  await wait(() => document.activeElement === find(".reader-scroll"));
+  const editedHeader = find(".reader-page header").textContent;
+  check(
+    editedHeader.includes("Grace Hopper") &&
+      editedHeader.includes("Edited Site") &&
+      editedHeader.includes("May 6, 2024"),
+    "The open reader header uses edited metadata",
+  );
+  press(".");
+  await wait(() => menu()?.contains(document.activeElement));
+  check(menu().textContent.includes("Edit details"), "The dot shortcut opens the article menu");
+  window.webkit.messageHandlers.key.postMessage("Escape");
+  await wait(() => !menu());
+  find(".reader-scroll").focus();
+  press("i");
+  await wait(() => detailsDialog()?.textContent.includes("Edited twenty-one"));
+  button("Edit details").click();
+  await wait(() => button("Reset to original"));
+  button("Reset to original").click();
+  await wait(
+    () =>
+      !detailsInput("Title") &&
+      detailFact("Title") === "Article 21" &&
+      detailFact("Author") === "Ada, Lin" &&
+      detailFact("Site name") === "Journal" &&
+      detailFact("Published")?.includes("2026") &&
+      Boolean(detailFact("Original link")),
+  );
+  check(
+    detailFact("Original link") === "https://example.test/21" &&
+      detailFact("Published")?.includes("2026"),
+    "Reset restores parsed metadata in the details card",
+  );
+  await wait(
+    () =>
+      find(".reader-page header")?.textContent.includes("Article 21") &&
+      find(".reader-page header")?.textContent.includes("Journal") &&
+      !find(".reader-page header")?.textContent.includes("Edited Site"),
+  );
+  const presentation = detailsDialog().parentElement;
+  presentation.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  await wait(() => !detailsDialog());
+  check(
+    document.activeElement === readerActions() && location.pathname === "/read/21",
+    "Backdrop click closes the details card and restores reader focus",
+  );
+  back().click();
+  await wait(() => location.pathname === "/" && link(21));
+  await wait(() => document.activeElement === link(21));
+  check(
+    link(21).textContent.includes("Article 21") && link(21).textContent.includes("Journal"),
+    "Reset refreshes the library list",
+  );
 
   link(22).scrollIntoView({ block: "center" });
   await openMenu(rowActions(22));
@@ -812,6 +1067,10 @@ window.__TAURI_INTERNALS__ = {
   await wait(() => document.activeElement === link(0));
   window.webkit.messageHandlers.key.postMessage("j");
   await wait(() => document.activeElement === link(1));
+  press("ArrowDown");
+  check(document.activeElement === link(2), "Down moves to the next library row");
+  press("ArrowUp");
+  check(document.activeElement === link(1), "Up moves to the previous library row");
   const focusColor = darkTheme() ? "rgb(154, 156, 162)" : "rgb(106, 108, 113)";
   check(
     hasOutline(link(1)) && getComputedStyle(link(1)).outlineColor === focusColor,
@@ -839,6 +1098,11 @@ window.__TAURI_INTERNALS__ = {
       (key) => key.textContent === "Alt+Shift+D",
     ),
     "Keyboard help lists Alt+Shift+D",
+  );
+  check(
+    [...find("dialog[open]").querySelectorAll("kbd")].some((key) => key.textContent === "i") &&
+      [...find("dialog[open]").querySelectorAll("kbd")].some((key) => key.textContent === "."),
+    "Keyboard help lists details and article menu shortcuts",
   );
   check(addShortcut(), "Keyboard help keeps ownership of its keys");
   window.webkit.messageHandlers.key.postMessage("Escape");

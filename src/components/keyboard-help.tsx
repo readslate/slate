@@ -9,6 +9,8 @@ const shortcuts = [
   ["Enter", "Open the focused article"],
   ["e", "Archive or move to Library"],
   ["#", "Delete with confirmation"],
+  ["i", "Show article details"],
+  [".", "Open article actions menu"],
   ["[", "Toggle article contents"],
   ["]", "Toggle highlights"],
   ["F11", "Toggle fullscreen"],

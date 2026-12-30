@@ -31,11 +31,15 @@ export function useReadingProgress(
   sidebarLayout: string,
 ) {
   const [percent, setPercent] = useState(0);
+  const articleRef = useRef(article);
+  articleRef.current = article;
+  const articleId = article?.id ?? null;
 
   const beforeReflow = useRef<() => void>(() => {});
   const afterReflow = useRef<() => void>(() => {});
 
   useLayoutEffect(() => {
+    const article = articleRef.current;
     const scroller = scrollRef.current;
     const content = scroller?.querySelector("article");
     if (!article || !scroller || !content) return;
@@ -149,7 +153,7 @@ export function useReadingProgress(
       observer.disconnect();
       flush();
     };
-  }, [article, scrollRef]);
+  }, [articleId, scrollRef]);
 
   useLayoutEffect(() => {
     const restore = afterReflow.current;

@@ -68,10 +68,19 @@ function ReaderPage({ articleId }: { articleId: string }) {
     };
   }, [articleId]);
 
-  const { controls, actions } = useOutletContext<{
+  const { controls, actions, articleUpdate } = useOutletContext<{
     controls: ReactNode;
     actions: ArticleActionHandlers;
+    articleUpdate?: { article: ArticleDTO; revision: number };
   }>();
+  useEffect(() => {
+    if (!articleUpdate || articleUpdate.article.id !== articleId) return;
+    setArticle((current) =>
+      current && current.id === articleId
+        ? { ...articleUpdate.article, progress: current.progress }
+        : current,
+    );
+  }, [articleId, articleUpdate]);
   const visibleArticle = article?.archived === actions.archived ? article : null;
   const [headings, setHeadings] = useState<ContentsHeading[]>([]);
   const [type, setType] = useState(readTypography);
