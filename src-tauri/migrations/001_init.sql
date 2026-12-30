@@ -18,7 +18,11 @@ CREATE TABLE articles (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     fetched_at TEXT NOT NULL,
-    archived_at TEXT
+    archived_at TEXT,
+    edited_title TEXT,
+    edited_author TEXT,
+    edited_site_name TEXT,
+    edited_published_at TEXT
 );
 
 CREATE TABLE authors (

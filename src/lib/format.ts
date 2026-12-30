@@ -1,14 +1,23 @@
 // formatDate renders an ISO timestamp as "Sep 14, 2026". Returns undefined
 // for missing or unparseable input so callers can omit the field entirely.
+const dateOnly = /^\d{4}-\d{2}-\d{2}$/;
+
 export function formatDate(iso: string | null | undefined): string | undefined {
   if (!iso) return undefined;
-  const d = new Date(iso);
+  const d = dateOnly.test(iso)
+    ? new Date(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10)))
+    : new Date(iso);
   if (isNaN(d.getTime())) return undefined;
   return d.toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
   });
+}
+
+export function dateInputValue(iso: string | null | undefined): string {
+  if (!iso) return "";
+  return /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10) : "";
 }
 
 // formatReadTime renders a minutes value as "12 min"; undefined when absent.

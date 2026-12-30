@@ -9,6 +9,7 @@ export interface ArticleActionHandlers {
   busy: boolean;
   moveArticle: (id: string) => Promise<void>;
   confirmDelete: (article: ActionArticle, trigger: HTMLButtonElement) => void;
+  openDetails: (article: ActionArticle, trigger: HTMLButtonElement) => void;
 }
 
 export function ArticleActions({
@@ -17,6 +18,7 @@ export function ArticleActions({
   busy,
   moveArticle,
   confirmDelete,
+  openDetails,
 }: ArticleActionHandlers & {
   article: ActionArticle;
 }) {
@@ -103,6 +105,17 @@ export function ArticleActions({
         <button type="button" role="menuitem" onClick={() => void move()}>
           <span>{archived ? "Move to Library" : "Archive"}</span>
           <kbd aria-hidden="true">e</kbd>
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            menu.current?.hidePopover();
+            if (trigger.current) openDetails(article, trigger.current);
+          }}
+        >
+          <span>Edit details</span>
+          <kbd aria-hidden="true">i</kbd>
         </button>
         <button
           type="button"
