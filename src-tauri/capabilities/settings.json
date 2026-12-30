@@ -1,0 +1,6 @@
+{
+  "identifier": "settings",
+  "description": "Allows Slate to display its application version.",
+  "windows": ["main"],
+  "permissions": ["core:app:allow-version"]
+}

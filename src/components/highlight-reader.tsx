@@ -19,6 +19,7 @@ import type { Highlight } from "@/lib/article";
 import { highlightWidthBounds } from "@/lib/highlight-width";
 import { paintHighlights, textStream } from "@/lib/highlights";
 import { paragraphHighlight, selectedPassage, type Passage } from "@/lib/selection";
+import { useSingleKeyShortcuts } from "@/lib/shortcut-preferences";
 
 interface Props {
   articleId: string;
@@ -58,6 +59,7 @@ export function HighlightReader({
 }: Props) {
   const body = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
+  const singleKeyShortcuts = useSingleKeyShortcuts();
   const action = useRef<HTMLButtonElement>(null);
   const trash = useRef<HTMLButtonElement>(null);
   const resizeDrag = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
@@ -343,6 +345,7 @@ export function HighlightReader({
           aria-label="Article"
           onKeyDown={(event) => {
             if (
+              !singleKeyShortcuts ||
               event.key !== "h" ||
               event.target !== event.currentTarget ||
               event.defaultPrevented ||

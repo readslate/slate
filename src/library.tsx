@@ -7,7 +7,10 @@ import { AddArticleDialog } from "@/components/add-article-dialog";
 import { ArticleDetailsDialog } from "@/components/article-details-dialog";
 import { Icon } from "@/components/icons";
 import { Sidebar } from "@/components/sidebar";
+import { SettingsDialog, type SettingsSection } from "@/components/settings-dialog";
 import { appApi, errorMessage, type ArticleDTO, type ArticleListItem } from "@/lib/api";
+import { useSingleKeyShortcuts } from "@/lib/shortcut-preferences";
+import { useTheme } from "@/lib/theme";
 import { useArticleSearch } from "@/lib/use-article-search";
 import { changeFullscreen } from "@/lib/fullscreen";
 import { Outlet, useMatch, useNavigate } from "react-router-dom";
@@ -65,9 +68,12 @@ export default function Workspace() {
   const library = useRef<HTMLElement>(null);
   const reader = useRef<HTMLElement>(null);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
+  const lastSettingsSection = useRef<SettingsSection>("appearance");
   const [shortcutError, setShortcutError] = useState("");
   const navigate = useNavigate();
-  const themeButton = useRef<HTMLButtonElement>(null);
+  const { toggleTheme } = useTheme();
+  const singleKeyShortcuts = useSingleKeyShortcuts();
   const lastArticle = useRef<string | undefined>(undefined);
   const restoreRow = useRef<string | undefined>(undefined);
   const initialListFocus = useRef(false);
@@ -88,6 +94,17 @@ export default function Workspace() {
     focusSearch.current = false;
     setSearchOpen(false);
     search.setQuery("");
+  }
+
+  function openSettings(section = lastSettingsSection.current) {
+    returnFocus.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setSettingsSection(section);
+  }
+
+  function changeSettingsSection(section: SettingsSection) {
+    lastSettingsSection.current = section;
+    setSettingsSection(section);
   }
 
   useLayoutEffect(() => {
@@ -123,10 +140,18 @@ export default function Workspace() {
   }, [searchOpen, articleId]);
 
   useLayoutEffect(() => {
-    if (addOpen || deleteTarget || detailsTarget || helpOpen || !returnFocus.current) return;
+    if (
+      addOpen ||
+      deleteTarget ||
+      detailsTarget ||
+      helpOpen ||
+      settingsSection ||
+      !returnFocus.current
+    )
+      return;
     returnFocus.current.focus({ preventScroll: true });
     returnFocus.current = null;
-  }, [addOpen, deleteTarget, detailsTarget, helpOpen]);
+  }, [addOpen, deleteTarget, detailsTarget, helpOpen, settingsSection]);
 
   useLayoutEffect(() => {
     const active = document.activeElement;
@@ -139,6 +164,7 @@ export default function Workspace() {
       deleteTarget ||
       detailsTarget ||
       helpOpen ||
+      settingsSection ||
       (active !== document.body && active !== library.current?.querySelector("h1"))
     )
       return;
@@ -147,7 +173,16 @@ export default function Workspace() {
     initialListFocus.current = true;
     first.focus({ preventScroll: true });
     first.scrollIntoView({ block: "nearest" });
-  }, [articles, articleId, searchOpen, addOpen, deleteTarget, detailsTarget, helpOpen]);
+  }, [
+    articles,
+    articleId,
+    searchOpen,
+    addOpen,
+    deleteTarget,
+    detailsTarget,
+    helpOpen,
+    settingsSection,
+  ]);
 
   useLayoutEffect(() => {
     if (!focusAfterAction) return;
@@ -241,6 +276,7 @@ export default function Workspace() {
         deleteTarget ||
         detailsTarget ||
         helpOpen ||
+        settingsSection ||
         document.querySelector(":popover-open")
       )
         return;
@@ -262,6 +298,11 @@ export default function Workspace() {
         return;
       }
       if (addOpen) return;
+      if (key === "," && event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
+        event.preventDefault();
+        if (!event.repeat) openSettings();
+        return;
+      }
       if (
         key.toLowerCase() === "d" &&
         event.altKey &&
@@ -271,7 +312,7 @@ export default function Workspace() {
       ) {
         if (reader.current?.querySelector(".highlight-trash")) return;
         event.preventDefault();
-        if (!event.repeat) themeButton.current?.click();
+        if (!event.repeat) toggleTheme();
         return;
       }
       if (event.ctrlKey || event.altKey || event.metaKey) return;
@@ -331,6 +372,7 @@ export default function Workspace() {
       const entry =
         row?.closest<HTMLLIElement>("li") ?? active.closest<HTMLLIElement>(".library-entry");
       if ((key === "[" || key === "]") && !event.shiftKey) {
+        if (!singleKeyShortcuts) return;
         const sidebar = key === "[" ? "contents" : "highlights";
         const toggle = reader.current?.querySelector<HTMLButtonElement>(
           `[data-sidebar-toggle="${sidebar}"]`,
@@ -343,15 +385,12 @@ export default function Workspace() {
       }
       if (window.getSelection()?.isCollapsed === false) return;
 
-      if (
-        (key === "j" || key === "k" || key === "ArrowDown" || key === "ArrowUp") &&
-        !articleId &&
-        library.current
-      ) {
+      const forward = key === "ArrowDown" || (singleKeyShortcuts && key === "j");
+      const backward = key === "ArrowUp" || (singleKeyShortcuts && key === "k");
+      if ((forward || backward) && !articleId && library.current) {
         const rows = Array.from(
           library.current.querySelectorAll<HTMLAnchorElement>("[data-article-id]"),
         );
-        const forward = key === "j" || key === "ArrowDown";
         const current = row ? rows.indexOf(row) : -1;
         const index =
           current < 0
@@ -367,6 +406,13 @@ export default function Workspace() {
         return;
       }
       if (event.repeat) return;
+
+      if (key === "Enter" && inList && row?.dataset.articleId) {
+        event.preventDefault();
+        row.click();
+        return;
+      }
+      if (!singleKeyShortcuts) return;
 
       if (key === "/") {
         event.preventDefault();
@@ -390,9 +436,6 @@ export default function Workspace() {
         if (!trigger || !id) return;
         event.preventDefault();
         openDetails({ id, title: trigger.dataset.articleTitle ?? "Untitled" }, trigger);
-      } else if (key === "Enter" && inList && row?.dataset.articleId) {
-        event.preventDefault();
-        row.click();
       } else if (key === "?") {
         event.preventDefault();
         returnFocus.current = active;
@@ -446,7 +489,7 @@ export default function Workspace() {
         searching={searchOpen}
         onSearch={openSearch}
         onCollection={closeSearch}
-        themeButtonRef={themeButton}
+        onSettingsClick={() => openSettings()}
         hidden={Boolean(articleId)}
       />
       <main
@@ -570,6 +613,14 @@ export default function Workspace() {
         </p>
       )}
       {helpOpen && <KeyboardHelp onClose={() => setHelpOpen(false)} />}
+      {settingsSection && (
+        <SettingsDialog
+          section={settingsSection}
+          onSectionChange={changeSettingsSection}
+          onClose={() => setSettingsSection(null)}
+          onShowShortcuts={() => setHelpOpen(true)}
+        />
+      )}
       {deleteTarget && (
         <DeleteArticleDialog
           title={deleteTarget.title}

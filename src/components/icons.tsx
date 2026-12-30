@@ -45,6 +45,7 @@ const icons = {
   panelRight: <g transform="translate(24 0) scale(-1 1)">{panel}</g>,
   plus: <path d="M12 5v14 M5 12h14" />,
   search: <path d="M20 20l-4-4 M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0z" />,
+  settings: <path d="M4 7h8 M16 7h4 M4 17h4 M12 17h8 M14 4v6 M8 14v6" />,
   trash: <path d="M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v5 M14 11v5" />,
 } satisfies Record<string, ReactNode>;
 
