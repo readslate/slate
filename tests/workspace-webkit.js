@@ -319,6 +319,12 @@ window.__TAURI_INTERNALS__ = {
   const railAdd = rail.querySelector('button[aria-label="Add article"]');
   const themeButton = rail.querySelector(".theme-toggle");
   const initialTheme = darkTheme();
+  if (localStorage.getItem("theme") === null) {
+    check(
+      initialTheme === matchMedia("(prefers-color-scheme: dark)").matches,
+      "A new install follows the system theme",
+    );
+  }
   check(
     themeButton.getAttribute("aria-keyshortcuts") === "Alt+Shift+D" &&
       themeButton.title.includes("Alt+Shift+D"),

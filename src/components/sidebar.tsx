@@ -1,5 +1,5 @@
-import { useEffect, useState, type Ref } from "react";
 import { Link } from "react-router-dom";
+import { useTheme } from "@/lib/theme";
 import { Icon } from "./icons";
 
 export function Sidebar({
@@ -8,7 +8,6 @@ export function Sidebar({
   searching,
   onSearch,
   onCollection,
-  themeButtonRef,
   hidden,
 }: {
   onAddClick: () => void;
@@ -16,17 +15,9 @@ export function Sidebar({
   searching: boolean;
   onSearch: () => void;
   onCollection: () => void;
-  themeButtonRef: Ref<HTMLButtonElement>;
   hidden: boolean;
 }) {
-  const [dark, setDark] = useState(() => {
-    const saved = localStorage.getItem("theme");
-    return saved ? saved === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
-  });
-  useEffect(() => {
-    document.documentElement.classList.toggle("dark", dark);
-    localStorage.setItem("theme", dark ? "dark" : "light");
-  }, [dark]);
+  const { dark, toggleTheme } = useTheme();
   const themeLabel = dark ? "Light mode" : "Dark mode";
 
   return (
@@ -77,13 +68,12 @@ export function Sidebar({
         <span>Add article</span>
       </button>
       <button
-        ref={themeButtonRef}
         type="button"
         className="rail-button theme-toggle"
         title={`${themeLabel} (Alt+Shift+D)`}
         aria-label={themeLabel}
         aria-keyshortcuts="Alt+Shift+D"
-        onClick={() => setDark((current) => !current)}
+        onClick={toggleTheme}
       >
         <Icon name="contrast" />
         <span>{themeLabel}</span>

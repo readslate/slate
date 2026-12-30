@@ -8,6 +8,7 @@ import { ArticleDetailsDialog } from "@/components/article-details-dialog";
 import { Icon } from "@/components/icons";
 import { Sidebar } from "@/components/sidebar";
 import { appApi, errorMessage, type ArticleDTO, type ArticleListItem } from "@/lib/api";
+import { useTheme } from "@/lib/theme";
 import { useArticleSearch } from "@/lib/use-article-search";
 import { changeFullscreen } from "@/lib/fullscreen";
 import { Outlet, useMatch, useNavigate } from "react-router-dom";
@@ -67,7 +68,7 @@ export default function Workspace() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [shortcutError, setShortcutError] = useState("");
   const navigate = useNavigate();
-  const themeButton = useRef<HTMLButtonElement>(null);
+  const { toggleTheme } = useTheme();
   const lastArticle = useRef<string | undefined>(undefined);
   const restoreRow = useRef<string | undefined>(undefined);
   const initialListFocus = useRef(false);
@@ -271,7 +272,7 @@ export default function Workspace() {
       ) {
         if (reader.current?.querySelector(".highlight-trash")) return;
         event.preventDefault();
-        if (!event.repeat) themeButton.current?.click();
+        if (!event.repeat) toggleTheme();
         return;
       }
       if (event.ctrlKey || event.altKey || event.metaKey) return;
@@ -446,7 +447,6 @@ export default function Workspace() {
         searching={searchOpen}
         onSearch={openSearch}
         onCollection={closeSearch}
-        themeButtonRef={themeButton}
         hidden={Boolean(articleId)}
       />
       <main
