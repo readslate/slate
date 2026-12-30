@@ -5,6 +5,15 @@
   </picture>
 </p>
 
+<p align="center">
+  <a href="https://github.com/readslate/slate/actions/workflows/ci.yml">
+    <img src="https://github.com/readslate/slate/actions/workflows/ci.yml/badge.svg" alt="CI Status">
+  </a>
+  <a href="https://opensource.org/licenses/MPL-2.0">
+    <img src="https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg" alt="License: MPL 2.0">
+  </a>
+</p>
+
 A local-first, distraction-free read-it-later app.
 
 Slate is designed around a simple idea: save articles from the web and read them later in a clean, consistent reading environment without the clutter of the original website.
