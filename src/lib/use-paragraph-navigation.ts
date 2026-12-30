@@ -1,9 +1,12 @@
 import { useLayoutEffect, type RefObject } from "react";
+import { useSingleKeyShortcuts } from "./shortcut-preferences";
 
 export function useParagraphNavigation(
   scrollRef: RefObject<HTMLDivElement | null>,
   articleLoaded: boolean,
 ) {
+  const singleKeyShortcuts = useSingleKeyShortcuts();
+
   useLayoutEffect(() => {
     const element = scrollRef.current;
     if (!element || !articleLoaded) return;
@@ -80,8 +83,9 @@ export function useParagraphNavigation(
         window.getSelection()?.isCollapsed === false
       )
         return;
-      const forward = event.key === "j" || event.key === "ArrowDown";
-      if (!forward && event.key !== "k" && event.key !== "ArrowUp") return;
+      const forward = event.key === "ArrowDown" || (singleKeyShortcuts && event.key === "j");
+      const backward = event.key === "ArrowUp" || (singleKeyShortcuts && event.key === "k");
+      if (!forward && !backward) return;
 
       event.preventDefault();
       select(Math.max(0, Math.min(paragraphs.length - 1, current + (forward ? 1 : -1))));
@@ -121,5 +125,5 @@ export function useParagraphNavigation(
       viewport.removeEventListener("wheel", interruptScroll);
       viewport.removeEventListener("pointerdown", interruptScroll);
     };
-  }, [scrollRef, articleLoaded]);
+  }, [scrollRef, articleLoaded, singleKeyShortcuts]);
 }

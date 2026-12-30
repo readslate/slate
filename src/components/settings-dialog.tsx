@@ -1,12 +1,14 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { isTauri } from "@tauri-apps/api/core";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { setSingleKeyShortcuts, useSingleKeyShortcuts } from "@/lib/shortcut-preferences";
 import { useTheme, type Theme } from "@/lib/theme";
 
-export type SettingsSection = "appearance" | "about";
+export type SettingsSection = "appearance" | "keyboard" | "about";
 
 const sections: { id: SettingsSection; label: string }[] = [
   { id: "appearance", label: "Appearance" },
+  { id: "keyboard", label: "Keyboard" },
   { id: "about", label: "About" },
 ];
 
@@ -20,10 +22,12 @@ export function SettingsDialog({
   section,
   onSectionChange,
   onClose,
+  onShowShortcuts,
 }: {
   section: SettingsSection;
   onSectionChange: (section: SettingsSection) => void;
   onClose: () => void;
+  onShowShortcuts: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -65,7 +69,13 @@ export function SettingsDialog({
           ))}
         </nav>
         <div className="settings-content">
-          {section === "appearance" ? <AppearanceSettings /> : <AboutSettings />}
+          {section === "appearance" ? (
+            <AppearanceSettings />
+          ) : section === "keyboard" ? (
+            <KeyboardSettings onShowShortcuts={onShowShortcuts} />
+          ) : (
+            <AboutSettings />
+          )}
         </div>
       </div>
     </dialog>
@@ -104,6 +114,54 @@ function AppearanceSettings() {
             <span>{option.label}</span>
           </label>
         ))}
+      </div>
+    </section>
+  );
+}
+
+function KeyboardSettings({ onShowShortcuts }: { onShowShortcuts: () => void }) {
+  const singleKeyShortcuts = useSingleKeyShortcuts();
+  const titleId = useId();
+  const toggleId = useId();
+  const descriptionId = useId();
+
+  return (
+    <section className="settings-section" aria-labelledby={titleId}>
+      <h3 id={titleId} className="settings-section-title">
+        Keyboard
+      </h3>
+      <div className="settings-option-row">
+        <div>
+          <label htmlFor={toggleId} className="settings-option-label">
+            Single-key shortcuts
+          </label>
+          <p id={descriptionId} className="settings-note mt-1">
+            Use keys like j, k, h, /, and ? without modifiers. Shortcuts with Ctrl, Alt, or F11 stay
+            available.
+          </p>
+        </div>
+        <input
+          id={toggleId}
+          type="checkbox"
+          className="settings-checkbox"
+          checked={singleKeyShortcuts}
+          aria-describedby={descriptionId}
+          onChange={(event) => setSingleKeyShortcuts(event.target.checked)}
+        />
+      </div>
+      <div className="settings-option-row">
+        <div>
+          <h4 className="settings-option-label">Shortcut reference</h4>
+          <p className="settings-note mt-1">See every available keyboard shortcut.</p>
+        </div>
+        <button
+          type="button"
+          className="toolbar-button settings-action"
+          aria-haspopup="dialog"
+          onClick={onShowShortcuts}
+        >
+          View shortcuts
+        </button>
       </div>
     </section>
   );

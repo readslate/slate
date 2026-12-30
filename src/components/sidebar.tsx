@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import { useSingleKeyShortcuts } from "@/lib/shortcut-preferences";
 import { useTheme } from "@/lib/theme";
 import { Icon } from "./icons";
 
@@ -20,6 +21,7 @@ export function Sidebar({
   hidden: boolean;
 }) {
   const { dark, toggleTheme } = useTheme();
+  const singleKeyShortcuts = useSingleKeyShortcuts();
   const themeLabel = dark ? "Light mode" : "Dark mode";
 
   return (
@@ -49,9 +51,9 @@ export function Sidebar({
       <button
         type="button"
         className="rail-button"
-        title="Search articles (/)"
+        title={singleKeyShortcuts ? "Search articles (/)" : "Search articles"}
         aria-label="Search articles"
-        aria-keyshortcuts="/"
+        aria-keyshortcuts={singleKeyShortcuts ? "/" : undefined}
         aria-pressed={searching}
         onClick={onSearch}
       >
@@ -72,17 +74,6 @@ export function Sidebar({
       <div className="rail-footer">
         <button
           type="button"
-          className="rail-button"
-          title="Settings (Ctrl+,)"
-          aria-label="Settings"
-          aria-keyshortcuts="Control+,"
-          onClick={onSettingsClick}
-        >
-          <Icon name="settings" />
-          <span>Settings</span>
-        </button>
-        <button
-          type="button"
           className="rail-button theme-toggle"
           title={`${themeLabel} (Alt+Shift+D)`}
           aria-label={themeLabel}
@@ -91,6 +82,17 @@ export function Sidebar({
         >
           <Icon name="contrast" />
           <span>{themeLabel}</span>
+        </button>
+        <button
+          type="button"
+          className="rail-button"
+          title="Settings (Ctrl+,)"
+          aria-label="Settings"
+          aria-keyshortcuts="Control+,"
+          onClick={onSettingsClick}
+        >
+          <Icon name="settings" />
+          <span>Settings</span>
         </button>
       </div>
     </nav>

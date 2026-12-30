@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { useSingleKeyShortcuts } from "./shortcut-preferences";
 
 function navigationItems(container: HTMLElement) {
   return Array.from(container.querySelectorAll<HTMLElement>("[data-list-item]:not(:disabled)"));
@@ -10,6 +11,7 @@ function focusItem(item: HTMLElement) {
 }
 
 export function useListNavigation(open: boolean, loading = false) {
+  const singleKeyShortcuts = useSingleKeyShortcuts();
   const listRef = useRef<HTMLElement>(null);
   const wasOpen = useRef(false);
   const awaitingItems = useRef(false);
@@ -41,8 +43,9 @@ export function useListNavigation(open: boolean, loading = false) {
       event.shiftKey
     )
       return;
-    const forward = event.key === "j" || event.key === "ArrowDown";
-    if (!forward && event.key !== "k" && event.key !== "ArrowUp") return;
+    const forward = event.key === "ArrowDown" || (singleKeyShortcuts && event.key === "j");
+    const backward = event.key === "ArrowUp" || (singleKeyShortcuts && event.key === "k");
+    if (!forward && !backward) return;
     if (
       !(event.target instanceof HTMLElement) ||
       event.target.isContentEditable ||

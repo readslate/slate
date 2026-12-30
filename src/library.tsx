@@ -9,6 +9,7 @@ import { Icon } from "@/components/icons";
 import { Sidebar } from "@/components/sidebar";
 import { SettingsDialog, type SettingsSection } from "@/components/settings-dialog";
 import { appApi, errorMessage, type ArticleDTO, type ArticleListItem } from "@/lib/api";
+import { useSingleKeyShortcuts } from "@/lib/shortcut-preferences";
 import { useTheme } from "@/lib/theme";
 import { useArticleSearch } from "@/lib/use-article-search";
 import { changeFullscreen } from "@/lib/fullscreen";
@@ -72,6 +73,7 @@ export default function Workspace() {
   const [shortcutError, setShortcutError] = useState("");
   const navigate = useNavigate();
   const { toggleTheme } = useTheme();
+  const singleKeyShortcuts = useSingleKeyShortcuts();
   const lastArticle = useRef<string | undefined>(undefined);
   const restoreRow = useRef<string | undefined>(undefined);
   const initialListFocus = useRef(false);
@@ -370,6 +372,7 @@ export default function Workspace() {
       const entry =
         row?.closest<HTMLLIElement>("li") ?? active.closest<HTMLLIElement>(".library-entry");
       if ((key === "[" || key === "]") && !event.shiftKey) {
+        if (!singleKeyShortcuts) return;
         const sidebar = key === "[" ? "contents" : "highlights";
         const toggle = reader.current?.querySelector<HTMLButtonElement>(
           `[data-sidebar-toggle="${sidebar}"]`,
@@ -382,15 +385,12 @@ export default function Workspace() {
       }
       if (window.getSelection()?.isCollapsed === false) return;
 
-      if (
-        (key === "j" || key === "k" || key === "ArrowDown" || key === "ArrowUp") &&
-        !articleId &&
-        library.current
-      ) {
+      const forward = key === "ArrowDown" || (singleKeyShortcuts && key === "j");
+      const backward = key === "ArrowUp" || (singleKeyShortcuts && key === "k");
+      if ((forward || backward) && !articleId && library.current) {
         const rows = Array.from(
           library.current.querySelectorAll<HTMLAnchorElement>("[data-article-id]"),
         );
-        const forward = key === "j" || key === "ArrowDown";
         const current = row ? rows.indexOf(row) : -1;
         const index =
           current < 0
@@ -406,6 +406,13 @@ export default function Workspace() {
         return;
       }
       if (event.repeat) return;
+
+      if (key === "Enter" && inList && row?.dataset.articleId) {
+        event.preventDefault();
+        row.click();
+        return;
+      }
+      if (!singleKeyShortcuts) return;
 
       if (key === "/") {
         event.preventDefault();
@@ -429,9 +436,6 @@ export default function Workspace() {
         if (!trigger || !id) return;
         event.preventDefault();
         openDetails({ id, title: trigger.dataset.articleTitle ?? "Untitled" }, trigger);
-      } else if (key === "Enter" && inList && row?.dataset.articleId) {
-        event.preventDefault();
-        row.click();
       } else if (key === "?") {
         event.preventDefault();
         returnFocus.current = active;
@@ -614,6 +618,7 @@ export default function Workspace() {
           section={settingsSection}
           onSectionChange={changeSettingsSection}
           onClose={() => setSettingsSection(null)}
+          onShowShortcuts={() => setHelpOpen(true)}
         />
       )}
       {deleteTarget && (

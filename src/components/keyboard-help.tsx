@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from "react";
 
 const shortcuts = [
   ["Ctrl+K", "Add article"],
+  ["Ctrl+,", "Open settings"],
   ["j / k", "Next or previous article in the list"],
   ["j / k or ↑ / ↓", "Move between Contents or Highlights items"],
   ["j / k or ↑ / ↓", "Move between paragraphs in the reader"],

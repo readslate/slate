@@ -349,6 +349,10 @@ window.__TAURI_INTERNALS__ = {
     [...document.querySelectorAll("dialog[open]")].find((dialog) =>
       dialog.classList.contains("settings-dialog"),
     );
+  const shortcutHelp = () =>
+    [...document.querySelectorAll("dialog[open]")].find((dialog) =>
+      dialog.textContent.includes("Keyboard shortcuts"),
+    );
   const settingsSection = (name) =>
     [...settingsDialog().querySelectorAll(".settings-nav button")].find(
       (item) => item.textContent.trim() === name,
@@ -358,6 +362,11 @@ window.__TAURI_INTERNALS__ = {
   check(
     settingsButton?.title.includes("Ctrl+,") && settingsButton.getAttribute("aria-keyshortcuts"),
     "Settings advertises Ctrl+,",
+  );
+  check(
+    rail.lastElementChild?.classList.contains("rail-footer") &&
+      rail.lastElementChild.lastElementChild === settingsButton,
+    "Settings is the bottommost sidebar control",
   );
   settingsButton.focus();
   settingsButton.click();
@@ -372,6 +381,13 @@ window.__TAURI_INTERNALS__ = {
     dialog.getBoundingClientRect().left >= 0 && dialog.getBoundingClientRect().right <= innerWidth,
     "Settings fits inside the window",
   );
+  check(
+    [...dialog.querySelectorAll(".settings-nav button")]
+      .map((item) => item.textContent.trim())
+      .join(",") === "Appearance,Keyboard,About",
+    "Settings lists Appearance, Keyboard, and About",
+  );
+  const settingsHeight = dialog.getBoundingClientRect().height;
   addShortcut();
   await frame();
   check(!urlField(), "Background shortcuts do not open dialogs over Settings");
@@ -392,8 +408,48 @@ window.__TAURI_INTERNALS__ = {
       darkTheme() === initialTheme &&
       localStorage.getItem("theme") === (initialTheme ? "dark" : "light"),
   );
+  settingsSection("Keyboard").click();
+  await wait(() => dialog.querySelector('input[type="checkbox"]'));
+  check(
+    Math.abs(dialog.getBoundingClientRect().height - settingsHeight) < 1,
+    "Settings keeps a stable height across sections",
+  );
+  const singleKeyToggle = dialog.querySelector('input[type="checkbox"]');
+  check(
+    singleKeyToggle.checked && localStorage.getItem("singleKeyShortcuts") !== "false",
+    "Single-key shortcuts are enabled by default",
+  );
+  const viewShortcuts = [...dialog.querySelectorAll("button")].find(
+    (item) => item.textContent.trim() === "View shortcuts",
+  );
+  viewShortcuts.focus();
+  viewShortcuts.click();
+  await wait(() => shortcutHelp());
+  check(
+    settingsDialog() && shortcutHelp().textContent.includes("Ctrl+K"),
+    "View shortcuts opens the shortcut reference over Settings",
+  );
+  window.webkit.messageHandlers.key.postMessage("Escape");
+  await wait(() => !shortcutHelp());
+  check(
+    settingsDialog() && document.activeElement === viewShortcuts,
+    "Closing the shortcut reference returns to Settings",
+  );
+  singleKeyToggle.click();
+  await wait(
+    () => !singleKeyToggle.checked && localStorage.getItem("singleKeyShortcuts") === "false",
+  );
+  check(
+    rail.querySelector('button[aria-label="Search articles"]').title === "Search articles" &&
+      !rail.querySelector('button[aria-label="Search articles"]').hasAttribute("aria-keyshortcuts"),
+    "Disabling single-key shortcuts stops advertising /",
+  );
   settingsSection("About").click();
   await wait(() => dialog.textContent.includes("Version 1.2.3"));
+  check(
+    Math.abs(dialog.getBoundingClientRect().height - settingsHeight) < 1,
+    "Settings keeps the same height on About",
+  );
   const aboutLinks = [...dialog.querySelectorAll(".settings-links a")].map((link) => link.href);
   check(
     aboutLinks.includes("https://github.com/readslate/slate") &&
@@ -440,6 +496,34 @@ window.__TAURI_INTERNALS__ = {
   button("Retry").click();
   await wait(() => document.activeElement === link(0));
   check(document.activeElement === link(0), "The first library article is focused by default");
+  press("j");
+  check(document.activeElement === link(0), "Disabled single-key shortcuts leave j inactive");
+  press("ArrowDown");
+  check(
+    document.activeElement === link(1),
+    "Arrow navigation still works with single-key shortcuts disabled",
+  );
+  press("ArrowUp");
+  press("/");
+  await frame();
+  check(
+    location.pathname === "/" && !find('input[aria-label="Search saved articles"]'),
+    "Disabled single-key shortcuts do not open search",
+  );
+  press("?", { shiftKey: true });
+  await frame();
+  check(!find("dialog[open]"), "Disabled single-key shortcuts do not open shortcut help");
+  check(!settingsShortcut(), "Ctrl+, still opens Settings with single-key shortcuts disabled");
+  await wait(() => settingsDialog());
+  settingsSection("Keyboard").click();
+  await wait(() => settingsDialog().querySelector('input[type="checkbox"]'));
+  const restoredToggle = settingsDialog().querySelector('input[type="checkbox"]');
+  check(!restoredToggle.checked, "The shortcut preference persists after reopening Settings");
+  restoredToggle.click();
+  await wait(() => restoredToggle.checked && localStorage.getItem("singleKeyShortcuts") === "true");
+  window.webkit.messageHandlers.key.postMessage("Escape");
+  await wait(() => !settingsDialog());
+  check(document.activeElement === link(0), "Closing Settings restores article focus");
   listState = "empty";
   rail.querySelector('[aria-label="Archive"]').click();
   await wait(
@@ -1213,6 +1297,47 @@ window.__TAURI_INTERNALS__ = {
   );
   press("k");
   check(currentParagraph() === initialParagraph, "k returns to the previous paragraph");
+  check(!settingsShortcut(), "Ctrl+, opens Settings from the reader");
+  await wait(() => settingsDialog());
+  settingsSection("Keyboard").click();
+  await wait(() => settingsDialog().querySelector('input[type="checkbox"]'));
+  const readerToggle = settingsDialog().querySelector('input[type="checkbox"]');
+  readerToggle.click();
+  await wait(() => !readerToggle.checked);
+  window.webkit.messageHandlers.key.postMessage("Escape");
+  await wait(() => !settingsDialog());
+  check(document.activeElement === openedViewport, "Closing Settings returns focus to the reader");
+  press("j");
+  check(
+    currentParagraph() === initialParagraph,
+    "Disabled single-key shortcuts leave paragraph j inactive",
+  );
+  press("ArrowDown");
+  check(
+    currentParagraph() !== initialParagraph,
+    "Arrow keys still navigate paragraphs with single-key shortcuts disabled",
+  );
+  press("ArrowUp");
+  await wait(() => currentParagraph() === initialParagraph);
+  press("h");
+  await frame();
+  check(
+    !savedParagraphHighlight,
+    "Disabled single-key shortcuts leave paragraph highlighting inactive",
+  );
+  check(!settingsShortcut(), "Ctrl+, still opens Settings from the reader");
+  await wait(() => settingsDialog());
+  settingsSection("Keyboard").click();
+  await wait(() => settingsDialog().querySelector('input[type="checkbox"]'));
+  const readerRestoredToggle = settingsDialog().querySelector('input[type="checkbox"]');
+  readerRestoredToggle.click();
+  await wait(() => readerRestoredToggle.checked);
+  window.webkit.messageHandlers.key.postMessage("Escape");
+  await wait(() => !settingsDialog());
+  check(
+    document.activeElement === openedViewport,
+    "The reader regains focus after Settings closes",
+  );
   press("h", { repeat: true });
   check(!savedParagraphHighlight, "Held h does not start a highlight request");
   window.webkit.messageHandlers.key.postMessage("h");

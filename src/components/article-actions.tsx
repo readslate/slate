@@ -1,5 +1,6 @@
 import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { errorMessage } from "@/lib/api";
+import { useSingleKeyShortcuts } from "@/lib/shortcut-preferences";
 import { Icon } from "./icons";
 
 export type ActionArticle = { id: string; title: string };
@@ -23,6 +24,7 @@ export function ArticleActions({
   article: ActionArticle;
 }) {
   const id = useId();
+  const singleKeyShortcuts = useSingleKeyShortcuts();
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
@@ -104,7 +106,7 @@ export function ArticleActions({
       >
         <button type="button" role="menuitem" onClick={() => void move()}>
           <span>{archived ? "Move to Library" : "Archive"}</span>
-          <kbd aria-hidden="true">e</kbd>
+          {singleKeyShortcuts && <kbd aria-hidden="true">e</kbd>}
         </button>
         <button
           type="button"
@@ -115,7 +117,7 @@ export function ArticleActions({
           }}
         >
           <span>Edit details</span>
-          <kbd aria-hidden="true">i</kbd>
+          {singleKeyShortcuts && <kbd aria-hidden="true">i</kbd>}
         </button>
         <button
           type="button"
@@ -127,7 +129,7 @@ export function ArticleActions({
           }}
         >
           <span>Delete</span>
-          <kbd aria-hidden="true">#</kbd>
+          {singleKeyShortcuts && <kbd aria-hidden="true">#</kbd>}
         </button>
       </div>
       {error && (

@@ -671,7 +671,7 @@
 }
 .settings-dialog {
   width: min(44rem, calc(100% - 2rem));
-  max-height: calc(100dvh - 2rem);
+  height: min(30rem, calc(100dvh - 2rem));
   margin: auto;
   padding: 0;
   overflow: hidden;
@@ -744,6 +744,30 @@
 .settings-note {
   color: var(--muted);
   font: 400 0.875rem/1.5 var(--font-sans);
+}
+.settings-option-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+.settings-option-label {
+  font: 500 0.875rem/1.4 var(--font-sans);
+}
+.settings-checkbox {
+  flex-shrink: 0;
+  width: 1.125rem;
+  height: 1.125rem;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.settings-action {
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  background: var(--background);
+  color: var(--foreground);
 }
 .settings-theme-options {
   display: grid;
