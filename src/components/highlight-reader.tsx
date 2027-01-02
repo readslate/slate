@@ -49,6 +49,7 @@ function HighlightRow({
   item,
   busy,
   loading,
+  singleKeyShortcuts,
   onJump,
   onRemove,
   onSaveNote,
@@ -56,6 +57,7 @@ function HighlightRow({
   item: Highlight;
   busy: boolean;
   loading: boolean;
+  singleKeyShortcuts: boolean;
   onJump: () => void;
   onRemove: (id: string) => void;
   onSaveNote: (id: string, note: string) => Promise<void>;
@@ -149,8 +151,52 @@ function HighlightRow({
     }
   }
 
+  function handleKeyDown(event: ReactKeyboardEvent<HTMLLIElement>) {
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.repeat ||
+      menu.current?.matches(":popover-open")
+    )
+      return;
+    const target = event.target;
+    if (
+      !(target instanceof HTMLElement) ||
+      target.isContentEditable ||
+      target.closest("input, textarea, select, [role=textbox]")
+    )
+      return;
+    if (
+      singleKeyShortcuts &&
+      event.key.toLowerCase() === "n" &&
+      event.shiftKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.metaKey
+    ) {
+      if (busy || loading || savingNote) return;
+      event.preventDefault();
+      event.stopPropagation();
+      editNote();
+      return;
+    }
+    if (
+      event.key === "Delete" &&
+      event.ctrlKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      !event.shiftKey
+    ) {
+      if (busy || loading || savingNote) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onRemove(item.id);
+    }
+  }
+
   return (
-    <li data-highlight-row={item.id} className="highlight-entry py-3">
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
+    <li data-highlight-row={item.id} className="highlight-entry py-3" onKeyDown={handleKeyDown}>
       <button data-list-item className="highlight-quote" disabled={!item.resolved} onClick={onJump}>
         {item.selectedText}
       </button>
@@ -231,6 +277,7 @@ function HighlightRow({
         >
           <button type="button" role="menuitem" disabled={savingNote} onClick={editNote}>
             <span>{item.note ? "Edit note" : "Add note"}</span>
+            {singleKeyShortcuts && <kbd aria-hidden="true">N</kbd>}
           </button>
           <button
             type="button"
@@ -243,7 +290,8 @@ function HighlightRow({
               onRemove(item.id);
             }}
           >
-            Remove highlight
+            <span>Delete</span>
+            <kbd aria-hidden="true">Ctrl+Del</kbd>
           </button>
         </div>
       </div>
@@ -702,6 +750,7 @@ export function HighlightReader({
                   item={item}
                   busy={busy}
                   loading={loading}
+                  singleKeyShortcuts={singleKeyShortcuts}
                   onJump={() => jump(item.id)}
                   onRemove={(id) => void remove(id)}
                   onSaveNote={saveNote}

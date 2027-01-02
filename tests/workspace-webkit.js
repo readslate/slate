@@ -239,6 +239,7 @@ window.__TAURI_INTERNALS__ = {
       return savedHighlight.note;
     }
     if (cmd === "delete_highlight") {
+      if (args.articleId === "19" && args.highlightId === "first-quote") return;
       if (args.highlightId !== "mark" || args.articleId !== "20") throw "Unexpected deletion";
       if (failDelete) {
         failDelete = false;
@@ -780,6 +781,10 @@ window.__TAURI_INTERNALS__ = {
   const highlightRow = find(".highlight-entry");
   const highlightActions = highlightRow.querySelector(".highlight-actions");
   const highlightTrigger = highlightActions.querySelector("button");
+  const highlightMenuItem = (text) =>
+    [...find(".highlight-panel").querySelectorAll('[role="menuitem"]')].find(
+      (item) => item.querySelector("span")?.textContent === text,
+    );
   check(
     highlightTrigger?.getAttribute("aria-haspopup") === "menu",
     "Each highlight has an actions menu",
@@ -813,19 +818,27 @@ window.__TAURI_INTERNALS__ = {
   );
   highlightTrigger.click();
   await wait(
-    () => find(".highlight-menu:popover-open") && document.activeElement === button("Add note"),
+    () =>
+      find(".highlight-menu:popover-open") &&
+      document.activeElement === highlightMenuItem("Add note"),
   );
   check(
-    document.activeElement === button("Add note"),
+    document.activeElement === highlightMenuItem("Add note"),
     "The highlight menu focuses its first action",
+  );
+  check(
+    [...find(".highlight-menu:popover-open").querySelectorAll("kbd")]
+      .map((key) => key.textContent)
+      .join(" ") === "N Ctrl+Del",
+    "The highlight menu advertises note and removal shortcuts",
   );
   press("ArrowDown");
   check(
-    document.activeElement === button("Remove highlight"),
+    document.activeElement === highlightMenuItem("Remove highlight"),
     "Arrow keys move through highlight actions",
   );
   press("ArrowUp");
-  button("Add note").click();
+  highlightMenuItem("Add note").click();
   await wait(
     () =>
       highlightRow.querySelector("textarea") &&
@@ -859,8 +872,11 @@ window.__TAURI_INTERNALS__ = {
   );
   highlightTrigger.click();
   await wait(() => find(".highlight-menu:popover-open"));
-  check(button("Edit note"), "Saved notes use Edit note in the menu");
-  button("Edit note").click();
+  check(
+    highlightMenuItem("Edit note")?.querySelector("kbd")?.textContent === "N",
+    "Saved notes use Edit note in the menu with its shortcut",
+  );
+  highlightMenuItem("Edit note").click();
   await wait(
     () =>
       highlightRow.querySelector("textarea") &&
@@ -874,7 +890,7 @@ window.__TAURI_INTERNALS__ = {
   );
   highlightTrigger.click();
   await wait(() => find(".highlight-menu:popover-open"));
-  button("Edit note").click();
+  highlightMenuItem("Edit note").click();
   await wait(
     () =>
       highlightRow.querySelector("textarea") &&
@@ -891,8 +907,73 @@ window.__TAURI_INTERNALS__ = {
     () => !highlightRow.querySelector("textarea") && !highlightRow.querySelector(".highlight-note"),
   );
   check(savedHighlight.note === null, "Saving a blank note clears it");
+  await wait(() => document.activeElement === highlightTrigger);
+  press("N", { shiftKey: true });
+  await wait(
+    () =>
+      highlightRow.querySelector("textarea") &&
+      document.activeElement === highlightRow.querySelector("textarea"),
+  );
+  check(highlightRow.querySelector("textarea").value === "", "N opens the note editor");
+  check(
+    press("N", { shiftKey: true }) && press("Delete", { ctrlKey: true }),
+    "Note editing keeps its typing keys and Ctrl+Delete",
+  );
+  await frame();
+  check(
+    savedHighlight && highlightRow.querySelector("textarea"),
+    "Highlight shortcuts stay inactive while editing a note",
+  );
+  press("Escape");
+  await wait(
+    () => !highlightRow.querySelector("textarea") && document.activeElement === highlightTrigger,
+  );
+  check(!settingsShortcut(), "Ctrl+, opens settings to manage highlight shortcuts");
+  await wait(() => settingsDialog());
+  settingsSection("Keyboard").click();
+  await wait(() => settingsDialog().querySelector('input[type="checkbox"]'));
+  const noteShortcutToggle = settingsDialog().querySelector('input[type="checkbox"]');
+  noteShortcutToggle.click();
+  await wait(
+    () => !noteShortcutToggle.checked && localStorage.getItem("singleKeyShortcuts") === "false",
+  );
+  window.webkit.messageHandlers.key.postMessage("Escape");
+  await wait(() => !settingsDialog());
+  highlightTrigger.focus();
+  check(
+    press("N", { shiftKey: true }),
+    "Disabled single-key shortcuts leave the highlight note shortcut inactive",
+  );
+  await frame();
+  check(!highlightRow.querySelector("textarea"), "Disabled N does not open the note editor");
+  highlightTrigger.click();
+  await wait(() => find(".highlight-menu:popover-open"));
+  check(
+    !highlightMenuItem("Add note")?.querySelector("kbd") &&
+      highlightMenuItem("Remove highlight")?.querySelector("kbd")?.textContent === "Ctrl+Del",
+    "Disabling single-key shortcuts hides N but keeps Ctrl+Delete",
+  );
+  window.webkit.messageHandlers.key.postMessage("Escape");
+  await wait(() => !find(".highlight-menu:popover-open"));
+  highlightTrigger.focus();
+  check(!settingsShortcut(), "Ctrl+, reopens settings to restore single-key shortcuts");
+  await wait(() => settingsDialog());
+  settingsSection("Keyboard").click();
+  await wait(() => settingsDialog().querySelector('input[type="checkbox"]'));
+  const restoreNoteShortcutToggle = settingsDialog().querySelector('input[type="checkbox"]');
+  restoreNoteShortcutToggle.click();
+  await wait(
+    () =>
+      restoreNoteShortcutToggle.checked && localStorage.getItem("singleKeyShortcuts") === "true",
+  );
+  window.webkit.messageHandlers.key.postMessage("Escape");
+  await wait(() => !settingsDialog());
   find(".highlight-quote").click();
   check(document.activeElement.matches("mark"), "Jump focuses marked text");
+  check(
+    press("N", { shiftKey: true }) && press("Delete", { ctrlKey: true }) && savedHighlight,
+    "Highlight shortcuts ignore focus outside the sidebar row",
+  );
   if (!wide) {
     await wait(() => !find(".highlight-panel"));
     sidebarToggle("highlights").click();
@@ -918,7 +999,7 @@ window.__TAURI_INTERNALS__ = {
   await wait(() => find(".highlight-panel"));
   find(".highlight-actions > button").click();
   await wait(() => find(".highlight-menu:popover-open"));
-  button("Remove highlight").click();
+  highlightMenuItem("Remove highlight").click();
   await wait(
     () =>
       !find("mark") &&
@@ -1406,6 +1487,13 @@ window.__TAURI_INTERNALS__ = {
     [...find("dialog[open]").querySelectorAll("kbd")].some((key) => key.textContent === "i") &&
       [...find("dialog[open]").querySelectorAll("kbd")].some((key) => key.textContent === "."),
     "Keyboard help lists details and article menu shortcuts",
+  );
+  check(
+    [...find("dialog[open]").querySelectorAll("kbd")].some((key) => key.textContent === "N") &&
+      [...find("dialog[open]").querySelectorAll("kbd")].some(
+        (key) => key.textContent === "Ctrl+Delete",
+      ),
+    "Keyboard help lists highlight note and removal shortcuts",
   );
   check(addShortcut(), "Keyboard help keeps ownership of its keys");
   window.webkit.messageHandlers.key.postMessage("Escape");
@@ -1908,6 +1996,21 @@ window.__TAURI_INTERNALS__ = {
   check(fullscreen, "Escape dismisses sidebars before leaving fullscreen");
   press("]");
   await wait(() => find(".highlight-panel")?.contains(document.activeElement));
+  check(
+    document.activeElement === find('[data-highlight-row="first-quote"] .highlight-quote'),
+    "Reopening Highlights focuses its first available item",
+  );
+  press("Delete", { ctrlKey: true });
+  await wait(
+    () =>
+      !find('[data-highlight-row="first-quote"]') &&
+      find('[data-highlight-row="last-quote"]') &&
+      document.activeElement === find(".highlight-panel"),
+  );
+  check(
+    find(".highlight-panel") && !find('[data-highlight-row="first-quote"]'),
+    "Ctrl+Delete removes the focused highlight",
+  );
   press("]");
   await wait(() => !find(".highlight-panel") && document.activeElement === find(".reader-scroll"));
   press("Escape");

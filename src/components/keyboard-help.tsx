@@ -7,6 +7,8 @@ const shortcuts = [
   ["j / k or ↑ / ↓", "Move between Contents or Highlights items"],
   ["j / k or ↑ / ↓", "Move between paragraphs in the reader"],
   ["h", "Highlight the current paragraph"],
+  ["N", "Add or edit a note on the focused highlight"],
+  ["Ctrl+Delete", "Remove the focused highlight"],
   ["Enter", "Open the focused article"],
   ["e", "Archive or move to Library"],
   ["#", "Delete with confirmation"],
