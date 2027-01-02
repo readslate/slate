@@ -17,6 +17,7 @@ pub struct Highlight {
     prefix: String,
     suffix: String,
     selected_text: String,
+    note: Option<String>,
     resolved: bool,
 }
 
@@ -27,6 +28,8 @@ struct Anchor {
     prefix: String,
     suffix: String,
 }
+
+type StoredHighlight = (String, Anchor, String, Option<String>);
 
 fn text_stream(html: &str) -> String {
     let fragment = Html::parse_fragment(html);
@@ -138,10 +141,10 @@ fn article_stream(db: &Connection, article_id: &str) -> Result<Option<String>, S
     Ok(html.map(|html| text_stream(&html)))
 }
 
-fn stored(db: &Connection, article_id: &str) -> Result<Vec<(String, Anchor, String)>, String> {
+fn stored(db: &Connection, article_id: &str) -> Result<Vec<StoredHighlight>, String> {
     let mut statement = db
         .prepare(
-            "SELECT id, start_offset, end_offset, exact, prefix, suffix, selected_text
+            "SELECT id, start_offset, end_offset, exact, prefix, suffix, selected_text, note
              FROM article_highlights WHERE article_id = ?1 ORDER BY created_at, id",
         )
         .map_err(sql_error)?;
@@ -157,6 +160,7 @@ fn stored(db: &Connection, article_id: &str) -> Result<Vec<(String, Anchor, Stri
                     suffix: row.get(5)?,
                 },
                 row.get::<_, String>(6)?,
+                row.get(7)?,
             ))
         })
         .map_err(sql_error)?;
@@ -169,7 +173,7 @@ impl Library {
         let rows = stored(&self.db, article_id)?;
         let mut highlights = rows
             .into_iter()
-            .map(|(id, anchor, selected_text)| {
+            .map(|(id, anchor, selected_text, note)| {
                 let resolved = resolve(&stream, &anchor);
                 let (start_offset, end_offset, resolved) = match resolved {
                     Some((start, end)) => (start, end, true),
@@ -183,6 +187,7 @@ impl Library {
                     prefix: anchor.prefix,
                     suffix: anchor.suffix,
                     selected_text,
+                    note,
                     resolved,
                 }
             })
@@ -235,7 +240,7 @@ impl Library {
             suffix,
         };
         let existing_rows = stored(&tx, article_id)?;
-        for (id, existing, selected_text) in existing_rows {
+        for (id, existing, selected_text, note) in existing_rows {
             let existing_range = resolve(&stream, &existing);
             if let Some((existing_start, existing_end)) = existing_range {
                 if existing_start == anchor.start_offset
@@ -250,6 +255,7 @@ impl Library {
                         prefix: existing.prefix,
                         suffix: existing.suffix,
                         selected_text,
+                        note,
                         resolved: true,
                     });
                 }
@@ -285,8 +291,32 @@ impl Library {
             prefix: anchor.prefix,
             suffix: anchor.suffix,
             selected_text: exact.to_owned(),
+            note: None,
             resolved: true,
         })
+    }
+
+    pub fn update_highlight_note(
+        &self,
+        article_id: &str,
+        id: &str,
+        note: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        let note = note
+            .map(str::trim)
+            .filter(|note| !note.is_empty())
+            .map(str::to_owned);
+        let changed = self
+            .db
+            .execute(
+                "UPDATE article_highlights SET note = ?1 WHERE article_id = ?2 AND id = ?3",
+                params![note, article_id, id],
+            )
+            .map_err(sql_error)?;
+        if changed == 0 {
+            return Err("Highlight not found".into());
+        }
+        Ok(note)
     }
 
     pub fn delete_highlight(&self, article_id: &str, id: &str) -> Result<(), String> {
@@ -410,6 +440,53 @@ mod tests {
         assert_eq!(library.highlights("a").unwrap().len(), 1);
         drop(library);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn updates_and_clears_highlight_notes() {
+        let mut library = Library::open(std::path::Path::new(":memory:")).unwrap();
+        seed(&library);
+        let stream = article_stream(&library.db, "a").unwrap().unwrap();
+        let start = offset(&stream, "repeat");
+        let end = start + "repeat".encode_utf16().count() as u32;
+        let created = library.create_highlight("a", start, end, "repeat").unwrap();
+        assert_eq!(created.note, None);
+
+        let saved = library
+            .update_highlight_note("a", &created.id, Some("  Check this\nagain  "))
+            .unwrap();
+        assert_eq!(saved.as_deref(), Some("Check this\nagain"));
+        assert_eq!(library.highlights("a").unwrap()[0].note, saved);
+
+        let duplicate = library.create_highlight("a", start, end, "repeat").unwrap();
+        assert_eq!(duplicate.id, created.id);
+        assert_eq!(duplicate.note, saved);
+
+        assert!(library
+            .update_highlight_note("wrong", &created.id, Some("Wrong article"))
+            .is_err());
+        assert!(library
+            .update_highlight_note("a", "missing", Some("Missing highlight"))
+            .is_err());
+        assert_eq!(library.highlights("a").unwrap()[0].note, saved);
+
+        assert_eq!(
+            library
+                .update_highlight_note("a", &created.id, Some("   "))
+                .unwrap(),
+            None
+        );
+        assert_eq!(library.highlights("a").unwrap()[0].note, None);
+        library
+            .update_highlight_note("a", &created.id, Some("Restored"))
+            .unwrap();
+        assert_eq!(
+            library
+                .update_highlight_note("a", &created.id, None)
+                .unwrap(),
+            None
+        );
+        assert_eq!(library.highlights("a").unwrap()[0].note, None);
     }
 
     #[test]

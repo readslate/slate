@@ -69,6 +69,7 @@ CREATE TABLE article_highlights (
     prefix TEXT NOT NULL,
     suffix TEXT NOT NULL,
     selected_text TEXT NOT NULL,
+    note TEXT,
     created_at TEXT NOT NULL,
     UNIQUE (article_id, start_offset, end_offset)
 );

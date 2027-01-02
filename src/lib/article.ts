@@ -56,5 +56,6 @@ export interface Highlight {
   prefix: string;
   suffix: string;
   selectedText: string;
+  note: string | null;
   resolved: boolean;
 }

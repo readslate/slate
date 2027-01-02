@@ -20,6 +20,8 @@ export const appApi = {
   listHighlights: (articleId: string) => invoke<Highlight[]>("list_highlights", { articleId }),
   createHighlight: (articleId: string, startOffset: number, endOffset: number, exact: string) =>
     invoke<Highlight>("create_highlight", { articleId, startOffset, endOffset, exact }),
+  updateHighlightNote: (articleId: string, highlightId: string, note: string | null) =>
+    invoke<string | null>("update_highlight_note", { articleId, highlightId, note }),
   deleteHighlight: (articleId: string, highlightId: string) =>
     invoke<void>("delete_highlight", { articleId, highlightId }),
   searchArticles: (query: string) => invoke<ArticleSearchResult[]>("search_articles", { query }),

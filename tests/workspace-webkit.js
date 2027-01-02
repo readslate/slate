@@ -83,6 +83,7 @@ let savedHighlight;
 let savedParagraphHighlight;
 let savedLegacyHighlight;
 let failSave = true;
+let failNote = true;
 let failDelete = true;
 let failArchive = true;
 let failArticleDelete = true;
@@ -178,6 +179,7 @@ window.__TAURI_INTERNALS__ = {
           prefix: "",
           suffix: "",
           selectedText: exact,
+          note: null,
           resolved: true,
         };
         return savedParagraphHighlight;
@@ -193,6 +195,7 @@ window.__TAURI_INTERNALS__ = {
           prefix: "",
           suffix: "",
           selectedText: exact,
+          note: null,
           resolved: true,
         };
         return savedLegacyHighlight;
@@ -219,9 +222,21 @@ window.__TAURI_INTERNALS__ = {
         prefix: "",
         suffix: "",
         selectedText: exact,
+        note: null,
         resolved: true,
       };
       return savedHighlight;
+    }
+    if (cmd === "update_highlight_note") {
+      if (args.articleId !== "20" || args.highlightId !== "mark" || !savedHighlight)
+        throw "Highlight not found";
+      if (failNote) {
+        failNote = false;
+        throw "Could not save note.";
+      }
+      const note = (args.note ?? "").trim();
+      savedHighlight.note = note || null;
+      return savedHighlight.note;
     }
     if (cmd === "delete_highlight") {
       if (args.highlightId !== "mark" || args.articleId !== "20") throw "Unexpected deletion";
@@ -762,6 +777,108 @@ window.__TAURI_INTERNALS__ = {
   } else {
     check(!visible(find(".sidebar-resizer")), "Sidebar resizing is unavailable in overlay mode");
   }
+  const highlightRow = find(".highlight-entry");
+  const highlightActions = highlightRow.querySelector(".highlight-actions");
+  const highlightTrigger = highlightActions.querySelector("button");
+  check(
+    highlightTrigger?.getAttribute("aria-haspopup") === "menu",
+    "Each highlight has an actions menu",
+  );
+  check(
+    [...highlightRow.children].every((child) => child.textContent.trim() !== "Remove highlight"),
+    "Highlight removal is not an inline row button",
+  );
+  if (matchMedia("(hover: hover) and (pointer: fine)").matches) {
+    document.activeElement?.blur();
+    await frame();
+    check(
+      getComputedStyle(highlightActions).opacity === "0",
+      "Highlight actions stay hidden until hover or focus",
+    );
+    highlightTrigger.focus();
+    await frame();
+    check(getComputedStyle(highlightActions).opacity === "1", "Focus reveals highlight actions");
+  }
+  highlightTrigger.click();
+  await wait(
+    () => find(".highlight-menu:popover-open") && document.activeElement === button("Add note"),
+  );
+  check(
+    document.activeElement === button("Add note"),
+    "The highlight menu focuses its first action",
+  );
+  press("ArrowDown");
+  check(
+    document.activeElement === button("Remove highlight"),
+    "Arrow keys move through highlight actions",
+  );
+  press("ArrowUp");
+  button("Add note").click();
+  await wait(
+    () =>
+      highlightRow.querySelector("textarea") &&
+      document.activeElement === highlightRow.querySelector("textarea"),
+  );
+  const noteField = highlightRow.querySelector("textarea");
+  const noteDraft = "  Remember this\nSecond line  ";
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(
+    noteField,
+    noteDraft,
+  );
+  noteField.dispatchEvent(new Event("input", { bubbles: true }));
+  button("Save").click();
+  await wait(
+    () => highlightRow.querySelector('[role="alert"]')?.textContent === "Could not save note.",
+  );
+  check(
+    noteField.value === noteDraft && document.activeElement === noteField,
+    "A failed note save keeps the draft",
+  );
+  button("Save").click();
+  await wait(
+    () =>
+      !highlightRow.querySelector("textarea") &&
+      highlightRow.querySelector(".highlight-note")?.textContent === "Remember this\nSecond line",
+  );
+  check(savedHighlight.note === "Remember this\nSecond line", "Highlight notes are stored");
+  check(
+    document.activeElement === highlightTrigger,
+    "Finishing a note returns focus to the highlight actions",
+  );
+  highlightTrigger.click();
+  await wait(() => find(".highlight-menu:popover-open"));
+  check(button("Edit note"), "Saved notes use Edit note in the menu");
+  button("Edit note").click();
+  await wait(
+    () =>
+      highlightRow.querySelector("textarea") &&
+      document.activeElement === highlightRow.querySelector("textarea"),
+  );
+  press("Escape");
+  await wait(() => !highlightRow.querySelector("textarea"));
+  check(
+    find(".highlight-panel") && highlightRow.querySelector(".highlight-note"),
+    "Escape cancels note editing without closing the sidebar",
+  );
+  highlightTrigger.click();
+  await wait(() => find(".highlight-menu:popover-open"));
+  button("Edit note").click();
+  await wait(
+    () =>
+      highlightRow.querySelector("textarea") &&
+      document.activeElement === highlightRow.querySelector("textarea"),
+  );
+  const clearedField = highlightRow.querySelector("textarea");
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(
+    clearedField,
+    "   ",
+  );
+  clearedField.dispatchEvent(new Event("input", { bubbles: true }));
+  button("Save").click();
+  await wait(
+    () => !highlightRow.querySelector("textarea") && !highlightRow.querySelector(".highlight-note"),
+  );
+  check(savedHighlight.note === null, "Saving a blank note clears it");
   find(".highlight-quote").click();
   check(document.activeElement.matches("mark"), "Jump focuses marked text");
   if (!wide) {
@@ -783,10 +900,20 @@ window.__TAURI_INTERNALS__ = {
     find("mark") && find(".highlight-trash") === trash,
     "Delete failure keeps the mark and allows retry",
   );
-  trash.click();
-  await wait(() => !find("mark") && !find(".highlight-trash"));
+  window.webkit.messageHandlers.key.postMessage("Escape");
+  await wait(() => !find(".highlight-trash"));
   sidebarToggle("highlights").click();
-  await wait(() => find(".highlight-panel")?.textContent.includes("No highlights yet."));
+  await wait(() => find(".highlight-panel"));
+  find(".highlight-actions > button").click();
+  await wait(() => find(".highlight-menu:popover-open"));
+  button("Remove highlight").click();
+  await wait(
+    () =>
+      !find("mark") &&
+      !find(".highlight-trash") &&
+      !find(".highlight-feedback") &&
+      find(".highlight-panel")?.textContent.includes("No highlights yet."),
+  );
   sidebarToggle("highlights").click();
   await wait(() => !find(".highlight-panel"));
   const scroll = find(".reader-scroll");

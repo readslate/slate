@@ -542,6 +542,23 @@
   overflow-wrap: anywhere;
   font-size: 1rem;
 }
+.highlight-note {
+  margin-top: 0.5rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 0.875rem;
+  line-height: 1.55;
+}
+.highlight-note-editor {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+.highlight-note-editor textarea:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -1px;
+}
 @media (hover: hover) and (pointer: fine) {
   .highlight-entry:not(:hover):not(:focus-within):not(:has(.highlight-menu:popover-open))
     > .highlight-actions {

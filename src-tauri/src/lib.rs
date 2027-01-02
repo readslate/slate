@@ -47,6 +47,18 @@ async fn create_highlight(
 }
 
 #[tauri::command]
+async fn update_highlight_note(
+    article_id: String,
+    highlight_id: String,
+    note: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<Option<String>, String> {
+    state.with_library(|library| {
+        library.update_highlight_note(&article_id, &highlight_id, note.as_deref())
+    })
+}
+
+#[tauri::command]
 async fn delete_highlight(
     article_id: String,
     highlight_id: String,
@@ -229,6 +241,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_highlights,
             create_highlight,
+            update_highlight_note,
             delete_highlight,
             list_articles,
             search_articles,
