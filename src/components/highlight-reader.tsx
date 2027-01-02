@@ -2,6 +2,7 @@ import { useListNavigation } from "@/lib/use-list-navigation";
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -43,6 +44,111 @@ interface HighlightMenu {
   y: number;
 }
 
+function HighlightRow({
+  item,
+  busy,
+  loading,
+  onJump,
+  onRemove,
+}: {
+  item: Highlight;
+  busy: boolean;
+  loading: boolean;
+  onJump: () => void;
+  onRemove: (id: string) => void;
+}) {
+  const id = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+
+  function positionMenu() {
+    const popup = menu.current;
+    const anchor = trigger.current?.getBoundingClientRect();
+    if (!popup || !anchor) return;
+    const { offsetWidth, offsetHeight } = popup;
+    const above = anchor.bottom + 4 + offsetHeight > window.innerHeight - 8;
+    popup.style.left = `${Math.max(8, anchor.right - offsetWidth)}px`;
+    popup.style.top = `${above ? Math.max(8, anchor.top - offsetHeight - 4) : anchor.bottom + 4}px`;
+    popup.querySelector("button")?.focus({ preventScroll: true });
+  }
+
+  function navigateMenu(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const buttons = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"),
+    );
+    const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    let next: number;
+    switch (event.key) {
+      case "ArrowDown":
+        next = (current + 1) % buttons.length;
+        break;
+      case "ArrowUp":
+        next = (current + buttons.length - 1) % buttons.length;
+        break;
+      case "Home":
+        next = 0;
+        break;
+      case "End":
+        next = buttons.length - 1;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    buttons[next]?.focus();
+  }
+
+  return (
+    <li data-highlight-row={item.id} className="highlight-entry py-3">
+      <button data-list-item className="highlight-quote" disabled={!item.resolved} onClick={onJump}>
+        {item.selectedText}
+      </button>
+      {!item.resolved && <p>Passage unavailable</p>}
+      <div className="highlight-actions">
+        <button
+          ref={trigger}
+          type="button"
+          className="toolbar-button size-8"
+          aria-label={`Actions for highlight: ${item.selectedText}`}
+          title="Highlight actions"
+          aria-haspopup="menu"
+          popoverTarget={id}
+          disabled={busy || loading}
+        >
+          <Icon name="ellipsis" />
+        </button>
+        <div
+          ref={menu}
+          id={id}
+          className="highlight-menu"
+          role="menu"
+          aria-label="Highlight actions"
+          tabIndex={-1}
+          popover="auto"
+          onToggle={(event) => {
+            if (event.newState === "open") positionMenu();
+          }}
+          onKeyDown={navigateMenu}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className="text-red-600 dark:text-red-400"
+            disabled={busy || loading}
+            onClick={() => {
+              menu.current?.hidePopover();
+              trigger.current?.focus({ preventScroll: true });
+              onRemove(item.id);
+            }}
+          >
+            Remove highlight
+          </button>
+        </div>
+      </div>
+    </li>
+  );
+}
+
 export function HighlightReader({
   articleId,
   contentHtml,
@@ -67,6 +173,8 @@ export function HighlightReader({
   const lastLoad = useRef(0);
   const [loading, setLoading] = useState(true);
   const navigation = useListNavigation(panel, loading);
+  const listRef = navigation.listRef;
+  const focusAfterRemove = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [listError, setListError] = useState("");
   const [actionError, setActionError] = useState("");
@@ -95,6 +203,19 @@ export function HighlightReader({
       lastLoad.current++;
     };
   }, [reload]);
+
+  useEffect(() => {
+    const target = focusAfterRemove.current;
+    if (target === null) return;
+    focusAfterRemove.current = null;
+    const list = listRef.current;
+    const quote = target
+      ? list?.querySelector<HTMLElement>(
+          `[data-highlight-row="${CSS.escape(target)}"] [data-list-item]`,
+        )
+      : null;
+    (quote ?? list)?.focus({ preventScroll: true });
+  }, [items, listRef]);
 
   useLayoutEffect(() => {
     const root = content.current;
@@ -264,6 +385,8 @@ export function HighlightReader({
     setBusy(true);
     const setError = inline ? setActionError : setRemoveError;
     setError("");
+    const index = items.findIndex((item) => item.id === id);
+    focusAfterRemove.current = inline ? null : ((items[index + 1] ?? items[index - 1])?.id ?? "");
     try {
       await appApi.deleteHighlight(articleId, id);
       if (inline && document.activeElement === trash.current) {
@@ -272,6 +395,7 @@ export function HighlightReader({
       setMenu((current) => (current?.id === id ? null : current));
       setItems((current) => current.filter((h) => h.id !== id));
     } catch (err) {
+      focusAfterRemove.current = null;
       setError(errorMessage(err));
     } finally {
       setBusy(false);
@@ -415,7 +539,7 @@ export function HighlightReader({
         // The panel receives focus and arrow keys as part of list navigation.
         // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
         <aside
-          ref={navigation.listRef}
+          ref={listRef}
           onKeyDown={navigation.onKeyDown}
           className="highlight-panel"
           aria-label="Article highlights"
@@ -464,24 +588,14 @@ export function HighlightReader({
             {removeError && <p role="alert">{removeError}</p>}
             <ul className="divide-y divide-border">
               {items.map((item) => (
-                <li key={item.id} className="py-3">
-                  <button
-                    data-list-item
-                    className="highlight-quote"
-                    disabled={!item.resolved}
-                    onClick={() => jump(item.id)}
-                  >
-                    {item.selectedText}
-                  </button>
-                  {!item.resolved && <p>Passage unavailable</p>}
-                  <button
-                    className="toolbar-button"
-                    disabled={busy || loading}
-                    onClick={() => void remove(item.id)}
-                  >
-                    Remove highlight
-                  </button>
-                </li>
+                <HighlightRow
+                  key={item.id}
+                  item={item}
+                  busy={busy}
+                  loading={loading}
+                  onJump={() => jump(item.id)}
+                  onRemove={(id) => void remove(id)}
+                />
               ))}
             </ul>
           </div>

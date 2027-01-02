@@ -523,12 +523,35 @@
 .contents-link:hover {
   background: var(--hover);
 }
+.highlight-entry {
+  position: relative;
+}
+.highlight-entry > .highlight-actions {
+  position: absolute;
+  top: 4px;
+  right: 0;
+}
+.highlight-actions {
+  position: relative;
+}
 .highlight-quote {
   display: block;
+  padding-right: 2.25rem;
   text-align: left;
   white-space: pre-line;
   overflow-wrap: anywhere;
   font-size: 1rem;
+}
+@media (hover: hover) and (pointer: fine) {
+  .highlight-entry:not(:hover):not(:focus-within):not(:has(.highlight-menu:popover-open))
+    > .highlight-actions {
+    opacity: 0;
+  }
+}
+.highlight-actions > button:hover,
+.highlight-actions:has(:popover-open) > button {
+  background: var(--hover);
+  color: var(--foreground);
 }
 .highlight-action,
 .highlight-feedback {
@@ -607,7 +630,8 @@
   background: var(--hover);
   color: var(--foreground);
 }
-.article-menu {
+.article-menu,
+.highlight-menu {
   position: fixed;
   inset: auto;
   width: 10rem;
@@ -620,7 +644,8 @@
   box-shadow: 0 5px 18px #0002;
   font: 400 0.8125rem/1.5 var(--font-sans);
 }
-.article-menu button {
+.article-menu button,
+.highlight-menu button {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -640,7 +665,8 @@
   font-size: 0.75rem;
   text-align: center;
 }
-.article-menu button:is(:hover, :focus-visible) {
+.article-menu button:is(:hover, :focus-visible),
+.highlight-menu button:is(:hover, :focus-visible) {
   background: var(--surface);
 }
 .article-action-error {
