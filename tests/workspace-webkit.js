@@ -799,6 +799,18 @@ window.__TAURI_INTERNALS__ = {
     await frame();
     check(getComputedStyle(highlightActions).opacity === "1", "Focus reveals highlight actions");
   }
+  const quoteButton = highlightRow.querySelector(".highlight-quote");
+  quoteButton.focus();
+  await frame();
+  const quoteStyle = getComputedStyle(quoteButton);
+  const quoteIndicator = getComputedStyle(quoteButton, "::after");
+  check(
+    quoteStyle.outlineStyle === "none" &&
+      parseFloat(quoteIndicator.left) < 0 &&
+      quoteIndicator.width === "3px" &&
+      quoteIndicator.backgroundColor !== "rgba(0, 0, 0, 0)",
+    "Focused highlights use the reader's left indicator instead of an outline",
+  );
   highlightTrigger.click();
   await wait(
     () => find(".highlight-menu:popover-open") && document.activeElement === button("Add note"),

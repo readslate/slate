@@ -535,12 +535,26 @@
   position: relative;
 }
 .highlight-quote {
+  position: relative;
   display: block;
   padding-right: 2.25rem;
   text-align: left;
   white-space: pre-line;
   overflow-wrap: anywhere;
   font-size: 1rem;
+}
+.workspace button.highlight-quote:focus-visible {
+  outline: none;
+}
+.highlight-quote:focus-visible::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: -0.95rem;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
 }
 .highlight-note {
   margin-top: 0.5rem;
