@@ -523,12 +523,66 @@
 .contents-link:hover {
   background: var(--hover);
 }
+.highlight-entry {
+  position: relative;
+}
+.highlight-entry > .highlight-actions {
+  position: absolute;
+  top: 4px;
+  right: 0;
+}
+.highlight-actions {
+  position: relative;
+}
 .highlight-quote {
+  position: relative;
   display: block;
+  padding-right: 2.25rem;
   text-align: left;
   white-space: pre-line;
   overflow-wrap: anywhere;
   font-size: 1rem;
+}
+.workspace button.highlight-quote:focus-visible {
+  outline: none;
+}
+.highlight-quote:focus-visible::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: -0.95rem;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.highlight-note {
+  margin-top: 0.5rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 0.875rem;
+  line-height: 1.55;
+}
+.highlight-note-editor {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+.highlight-note-editor textarea:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .highlight-entry:not(:hover):not(:focus-within):not(:has(.highlight-menu:popover-open))
+    > .highlight-actions {
+    opacity: 0;
+  }
+}
+.highlight-actions > button:hover,
+.highlight-actions:has(:popover-open) > button {
+  background: var(--hover);
+  color: var(--foreground);
 }
 .highlight-action,
 .highlight-feedback {
@@ -607,7 +661,8 @@
   background: var(--hover);
   color: var(--foreground);
 }
-.article-menu {
+.article-menu,
+.highlight-menu {
   position: fixed;
   inset: auto;
   width: 10rem;
@@ -620,7 +675,11 @@
   box-shadow: 0 5px 18px #0002;
   font: 400 0.8125rem/1.5 var(--font-sans);
 }
-.article-menu button {
+.highlight-menu {
+  width: 12rem;
+}
+.article-menu button,
+.highlight-menu button {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -631,7 +690,8 @@
   text-align: left;
   cursor: pointer;
 }
-.article-menu kbd {
+.article-menu kbd,
+.highlight-menu kbd {
   flex-shrink: 0;
   min-width: 1.25rem;
   border: 1px solid var(--border);
@@ -640,7 +700,8 @@
   font-size: 0.75rem;
   text-align: center;
 }
-.article-menu button:is(:hover, :focus-visible) {
+.article-menu button:is(:hover, :focus-visible),
+.highlight-menu button:is(:hover, :focus-visible) {
   background: var(--surface);
 }
 .article-action-error {

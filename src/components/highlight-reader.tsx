@@ -2,9 +2,11 @@ import { useListNavigation } from "@/lib/use-list-navigation";
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
+  type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
   type PointerEvent as ReactPointerEvent,
@@ -43,6 +45,260 @@ interface HighlightMenu {
   y: number;
 }
 
+function HighlightRow({
+  item,
+  busy,
+  loading,
+  singleKeyShortcuts,
+  onJump,
+  onRemove,
+  onSaveNote,
+}: {
+  item: Highlight;
+  busy: boolean;
+  loading: boolean;
+  singleKeyShortcuts: boolean;
+  onJump: () => void;
+  onRemove: (id: string) => void;
+  onSaveNote: (id: string, note: string) => Promise<void>;
+}) {
+  const id = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const noteInput = useRef<HTMLTextAreaElement>(null);
+  const [editingNote, setEditingNote] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [savingNote, setSavingNote] = useState(false);
+  const [noteError, setNoteError] = useState("");
+
+  useEffect(() => {
+    if (!editingNote) return;
+    const input = noteInput.current;
+    if (!input) return;
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(input.value.length, input.value.length);
+  }, [editingNote]);
+
+  function positionMenu() {
+    const popup = menu.current;
+    const anchor = trigger.current?.getBoundingClientRect();
+    if (!popup || !anchor) return;
+    const { offsetWidth, offsetHeight } = popup;
+    const above = anchor.bottom + 4 + offsetHeight > window.innerHeight - 8;
+    popup.style.left = `${Math.max(8, anchor.right - offsetWidth)}px`;
+    popup.style.top = `${above ? Math.max(8, anchor.top - offsetHeight - 4) : anchor.bottom + 4}px`;
+    popup.querySelector("button")?.focus({ preventScroll: true });
+  }
+
+  function navigateMenu(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const buttons = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"),
+    );
+    const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    let next: number;
+    switch (event.key) {
+      case "ArrowDown":
+        next = (current + 1) % buttons.length;
+        break;
+      case "ArrowUp":
+        next = (current + buttons.length - 1) % buttons.length;
+        break;
+      case "Home":
+        next = 0;
+        break;
+      case "End":
+        next = buttons.length - 1;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    buttons[next]?.focus();
+  }
+
+  function editNote() {
+    menu.current?.hidePopover();
+    if (editingNote) {
+      noteInput.current?.focus({ preventScroll: true });
+      return;
+    }
+    setDraft(item.note ?? "");
+    setNoteError("");
+    setEditingNote(true);
+  }
+
+  function cancelNote() {
+    if (savingNote) return;
+    setEditingNote(false);
+    setDraft(item.note ?? "");
+    setNoteError("");
+    trigger.current?.focus({ preventScroll: true });
+  }
+
+  async function saveNote(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (savingNote) return;
+    setSavingNote(true);
+    setNoteError("");
+    try {
+      await onSaveNote(item.id, draft);
+      setEditingNote(false);
+      trigger.current?.focus({ preventScroll: true });
+    } catch (err) {
+      setNoteError(errorMessage(err));
+    } finally {
+      setSavingNote(false);
+    }
+  }
+
+  function handleKeyDown(event: ReactKeyboardEvent<HTMLLIElement>) {
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.repeat ||
+      menu.current?.matches(":popover-open")
+    )
+      return;
+    const target = event.target;
+    if (
+      !(target instanceof HTMLElement) ||
+      target.isContentEditable ||
+      target.closest("input, textarea, select, [role=textbox]")
+    )
+      return;
+    if (
+      singleKeyShortcuts &&
+      event.key.toLowerCase() === "n" &&
+      event.shiftKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.metaKey
+    ) {
+      if (busy || loading || savingNote) return;
+      event.preventDefault();
+      event.stopPropagation();
+      editNote();
+      return;
+    }
+    if (
+      event.key === "Delete" &&
+      event.ctrlKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      !event.shiftKey
+    ) {
+      if (busy || loading || savingNote) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onRemove(item.id);
+    }
+  }
+
+  return (
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
+    <li data-highlight-row={item.id} className="highlight-entry py-3" onKeyDown={handleKeyDown}>
+      <button data-list-item className="highlight-quote" disabled={!item.resolved} onClick={onJump}>
+        {item.selectedText}
+      </button>
+      {!item.resolved && <p>Passage unavailable</p>}
+      {item.note && !editingNote && <p className="highlight-note">{item.note}</p>}
+      {editingNote && (
+        <form className="highlight-note-editor" onSubmit={(event) => void saveNote(event)}>
+          <textarea
+            ref={noteInput}
+            rows={3}
+            aria-label="Highlight note"
+            placeholder="Add a note"
+            value={draft}
+            readOnly={savingNote}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Escape" && !savingNote) {
+                event.preventDefault();
+                event.stopPropagation();
+                cancelNote();
+              } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                event.preventDefault();
+                event.currentTarget.form?.requestSubmit();
+              }
+            }}
+            className="w-full resize-y rounded-md border border-border bg-background px-2.5 py-2 text-sm placeholder:text-muted"
+          />
+          {noteError && (
+            <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+              {noteError}
+            </p>
+          )}
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={savingNote}
+              onClick={cancelNote}
+              className="rounded-md px-2.5 py-1.5 text-xs text-muted transition-colors hover:text-foreground disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={savingNote}
+              className="rounded-md bg-foreground px-3 py-1.5 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-60"
+            >
+              {savingNote ? "Saving…" : "Save"}
+            </button>
+          </div>
+        </form>
+      )}
+      <div className="highlight-actions">
+        <button
+          ref={trigger}
+          type="button"
+          className="toolbar-button size-8"
+          aria-label={`Actions for highlight: ${item.selectedText}`}
+          title="Highlight actions"
+          aria-haspopup="menu"
+          popoverTarget={id}
+          disabled={busy || loading}
+        >
+          <Icon name="ellipsis" />
+        </button>
+        <div
+          ref={menu}
+          id={id}
+          className="highlight-menu"
+          role="menu"
+          aria-label="Highlight actions"
+          tabIndex={-1}
+          popover="auto"
+          onToggle={(event) => {
+            if (event.newState === "open") positionMenu();
+          }}
+          onKeyDown={navigateMenu}
+        >
+          <button type="button" role="menuitem" disabled={savingNote} onClick={editNote}>
+            <span>{item.note ? "Edit note" : "Add note"}</span>
+            {singleKeyShortcuts && <kbd aria-hidden="true">N</kbd>}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="text-red-600 dark:text-red-400"
+            disabled={busy || loading || savingNote}
+            onClick={() => {
+              menu.current?.hidePopover();
+              trigger.current?.focus({ preventScroll: true });
+              onRemove(item.id);
+            }}
+          >
+            <span>Delete</span>
+            <kbd aria-hidden="true">Ctrl+Del</kbd>
+          </button>
+        </div>
+      </div>
+    </li>
+  );
+}
+
 export function HighlightReader({
   articleId,
   contentHtml,
@@ -67,6 +323,8 @@ export function HighlightReader({
   const lastLoad = useRef(0);
   const [loading, setLoading] = useState(true);
   const navigation = useListNavigation(panel, loading);
+  const listRef = navigation.listRef;
+  const focusAfterRemove = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [listError, setListError] = useState("");
   const [actionError, setActionError] = useState("");
@@ -95,6 +353,19 @@ export function HighlightReader({
       lastLoad.current++;
     };
   }, [reload]);
+
+  useEffect(() => {
+    const target = focusAfterRemove.current;
+    if (target === null) return;
+    focusAfterRemove.current = null;
+    const list = listRef.current;
+    const quote = target
+      ? list?.querySelector<HTMLElement>(
+          `[data-highlight-row="${CSS.escape(target)}"] [data-list-item]:not(:disabled)`,
+        )
+      : null;
+    (quote ?? list)?.focus({ preventScroll: true });
+  }, [items, listRef]);
 
   useLayoutEffect(() => {
     const root = content.current;
@@ -262,8 +533,10 @@ export function HighlightReader({
   async function remove(id: string, inline = false) {
     if (busy || loading) return;
     setBusy(true);
-    const setError = inline ? setActionError : setRemoveError;
-    setError("");
+    setActionError("");
+    setRemoveError("");
+    const index = items.findIndex((item) => item.id === id);
+    focusAfterRemove.current = inline ? null : ((items[index + 1] ?? items[index - 1])?.id ?? "");
     try {
       await appApi.deleteHighlight(articleId, id);
       if (inline && document.activeElement === trash.current) {
@@ -272,10 +545,18 @@ export function HighlightReader({
       setMenu((current) => (current?.id === id ? null : current));
       setItems((current) => current.filter((h) => h.id !== id));
     } catch (err) {
-      setError(errorMessage(err));
+      focusAfterRemove.current = null;
+      (inline ? setActionError : setRemoveError)(errorMessage(err));
     } finally {
       setBusy(false);
     }
+  }
+
+  async function saveNote(id: string, note: string) {
+    const saved = await appApi.updateHighlightNote(articleId, id, note);
+    setItems((current) =>
+      current.map((item) => (item.id === id ? { ...item, note: saved } : item)),
+    );
   }
 
   function jump(id: string) {
@@ -415,7 +696,7 @@ export function HighlightReader({
         // The panel receives focus and arrow keys as part of list navigation.
         // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
         <aside
-          ref={navigation.listRef}
+          ref={listRef}
           onKeyDown={navigation.onKeyDown}
           className="highlight-panel"
           aria-label="Article highlights"
@@ -464,24 +745,16 @@ export function HighlightReader({
             {removeError && <p role="alert">{removeError}</p>}
             <ul className="divide-y divide-border">
               {items.map((item) => (
-                <li key={item.id} className="py-3">
-                  <button
-                    data-list-item
-                    className="highlight-quote"
-                    disabled={!item.resolved}
-                    onClick={() => jump(item.id)}
-                  >
-                    {item.selectedText}
-                  </button>
-                  {!item.resolved && <p>Passage unavailable</p>}
-                  <button
-                    className="toolbar-button"
-                    disabled={busy || loading}
-                    onClick={() => void remove(item.id)}
-                  >
-                    Remove highlight
-                  </button>
-                </li>
+                <HighlightRow
+                  key={item.id}
+                  item={item}
+                  busy={busy}
+                  loading={loading}
+                  singleKeyShortcuts={singleKeyShortcuts}
+                  onJump={() => jump(item.id)}
+                  onRemove={(id) => void remove(id)}
+                  onSaveNote={saveNote}
+                />
               ))}
             </ul>
           </div>
